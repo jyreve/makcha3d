@@ -337,6 +337,9 @@ function clearWorld() {
   S.sim = null; S.me = null; S.bus = null; S.beacon = null; S.hall = null; S.world = null; S.leaveT = -1; S.ended = false;
   S.npcs = []; S.scrolls = []; S.marks = []; S.spots = []; S.car = null; S.snsAt = 0; S.near = null; S.nearSpot = null; S.nearKey = ''; S.mates = null;
   S.zqs = []; S.runId = (S.runId || 0) + 1; S.lastSceneClose = 0;
+  S.seenItems = null; S.visited = null; S._spotPos = null; S._px = null; S.face = null;
+  S.guide = null; $('guideBox').classList.add('hidden'); $('guideArrow').classList.add('hidden');
+  S.tutOn = false; S.tutPending = false; $('tutorial').classList.add('hidden'); clearTimeout(S.tutTimer);
   $('bubble').classList.add('hidden');
   $('heatFx').classList.add('hidden');
   if (!$('vn').classList.contains('hidden')) closeScene();
@@ -346,12 +349,12 @@ function showHud(kind) {
   $('charCard').classList.toggle('hidden', kind === 'spectate');
   $('clockBox').classList.toggle('hidden', kind !== 'village');
   $('questBox').classList.toggle('hidden', kind !== 'village');
-  $('minimap').classList.toggle('hidden', kind !== 'village');
+  $('mmWrap').classList.toggle('hidden', kind !== 'village');
   $('zoomBar').classList.toggle('hidden', kind === 'spectate');
   $('mapBtn').classList.toggle('hidden', kind !== 'village');
   $('hallSheet').classList.toggle('hidden', kind !== 'hall');
-  $('joy').classList.toggle('hidden', kind === 'spectate');
-  if (window.innerWidth < 820) $('questBox').classList.add('collapsed');
+  $('joy').classList.toggle('hidden', kind === 'spectate' || !useJoystick());
+  setQuestOpen(false);
 }
 
 // ───────── 마을 플레이 ─────────
@@ -379,6 +382,7 @@ function startVillage(roleIdx, picks, ctx) {
   S.cam.yaw = roleIdx === 0 ? 0.5 : -0.4;
   S.cam.dist = 30; S.cam.height = 20; setZoom(1);
   S.zonesSeen = new Set(); S.zoneT = 0;
+  S.tutPending = ctx.kind !== 'replay'; S.tutAt = performance.now() + 1500;
   S.cam.x = S.sim.x; S.cam.z = S.sim.z; S.cam.y = 0;
   showHud('village');
   const r = ROLES[roleIdx];
@@ -429,7 +433,8 @@ function moveVector() {
 
 function updateVillage(dt) {
   const sim = S.sim;
-  const paused = S.modalOpen || S.leaveT >= 0;
+  if (S.tutPending && performance.now() > S.tutAt && performance.now() - (S.lastSceneClose || 0) > 700 && $('vn').classList.contains('hidden') && !S.modalOpen) showTutorial();
+  const paused = S.modalOpen || S.leaveT >= 0 || S.tutOn;
   if (!paused && (!sim.outcome || sim.freeRoam)) sim.step(dt, moveVector());
   // 이벤트
   for (const e of sim.events.splice(0)) handleSimEvent(e);
@@ -445,7 +450,9 @@ function updateVillage(dt) {
       banner(`${zn.icon} 새 장소 발견!`, zn.name);
     }
   }
-  // 캐릭터
+  // 캐릭터 (미니맵 방향용 이동 방향 기억)
+  if (S._px != null) { const dx = sim.x - S._px, dz = sim.z - S._pz, l = Math.hypot(dx, dz); if (l > 0.02) S.face = { x: dx / l, z: dz / l }; }
+  S._px = sim.x; S._pz = sim.z;
   S.me.position.set(sim.x, sim.y, sim.z);
   S.me.rotation.y = sim.ry;
   updateOcclusion(stage.camera, S.world, S.me.position, dt);
@@ -463,7 +470,8 @@ function updateVillage(dt) {
   S.bus.visible = !!pose.visible;
   if (pose.visible) { S.bus.position.set(pose.x, 0, pose.z); S.bus.rotation.y = pose.ry; }
   // 목표 표시
-  const tgt = questTarget();
+  updateGuide(dt);
+  const tgt = guideTargetNow();
   S.beacon.visible = !!tgt && (!sim.outcome || sim.freeRoam);
   if (tgt) {
     S.beacon.position.set(tgt.x, R.heightAt(tgt.x, tgt.z), tgt.z);
@@ -478,6 +486,112 @@ function updateVillage(dt) {
   if (S.hudT <= 0) { S.hudT = 0.2; renderHud(); }
   placeBubble();
   drawMinimap();
+}
+
+const PLACE_ICON = { counsel: '💬', stop: '🚏', newstop: '🚏', hall: '🏛️', shelter: '🧊', school: '🏫', stairs: '🪜', lane: '☀️', home: '🏠', clinicSign: '🏥' };
+function placeLabel(t) {
+  if (!t) return null;
+  const key = Object.keys(R.PLACES).find(k => R.PLACES[k] === t);
+  if (key) return { icon: PLACE_ICON[key] || '📍', name: t.name };
+  return { icon: t.icon || '📍', name: t.name || '목적지' };
+}
+// ───────── 길 안내 ─────────
+function guideTargetNow() {
+  if (S.guide?.custom) return S.guide.custom;
+  return questTarget();
+}
+function startGuide(custom) {
+  if (!S.sim) return;
+  S.guide = { custom: custom || null, path: null, t: 0, key: '' };
+  updateGuide(0, true);
+  $('guideBox').classList.remove('hidden');
+}
+function stopGuide(msg) {
+  S.guide = null;
+  $('guideBox').classList.add('hidden');
+  $('guideArrow').classList.add('hidden');
+  if (S.world?.userData.guideDots) S.world.userData.guideDots.visible = false;
+  if (msg) toast(msg, 'good');
+}
+function guideRoleKey() { const sim = S.sim; return sim.freeRoam || sim.outcome ? 'free' : sim.roleKey; }
+function updateGuide(dt, force) {
+  const g = S.guide, sim = S.sim;
+  if (!g || !sim) return;
+  const tgt = guideTargetNow();
+  if (!tgt) { stopGuide(); return; }
+  const r = (tgt.r || 0) + 2.5;
+  const dist = Math.hypot(tgt.x - sim.x, tgt.z - sim.z);
+  if (dist < r) { const lb = placeLabel(tgt); stopGuide(`${lb.icon} ${lb.name}에 도착했어요! 길 안내를 마쳤어요.`); return; }
+  g.t -= dt;
+  const key = `${Math.round(tgt.x)},${Math.round(tgt.z)}`;
+  let off = 0;
+  if (g.path) { let m = 1e9; for (const [x, z] of g.path.pts) { const d = Math.hypot(x - sim.x, z - sim.z); if (d < m) m = d; } off = m; }
+  if (force || key !== g.key || (g.t <= 0 && off > 5) || g.t < -4) {
+    g.key = key; g.t = 1.2;
+    g.path = R.findPath(sim.x, sim.z, tgt.x, tgt.z, guideRoleKey());
+    drawGuideDots();
+  }
+  // 정보 상자
+  const lb = placeLabel(tgt);
+  const len = g.path ? g.path.len : dist;
+  const sp = sim.speedNow();
+  const mins = len / sp * R.CLOCK_RATE;
+  const real = len / sp;
+  let html = `<b>${lb.icon} ${esc(lb.name)}까지 ${Math.round(len)}m</b>`;
+  if (!g.path) html = `<b>${lb.icon} ${esc(lb.name)}</b> · 갈 수 있는 길을 못 찾았어요. 주변을 직접 살펴보세요`;
+  else if (sim.freeRoam || sim.outcome) html += `<span>🚶 약 ${Math.max(1, Math.round(real))}초</span>`;
+  else html += `<span>🚶 예상 ${Math.max(1, Math.round(mins))}분</span><span>⏰ 도착 예상 ${R.fmt(sim.clock + mins)}</span>`;
+  const gi = $('guideInfo');
+  if (gi.innerHTML !== html) gi.innerHTML = html;
+  // 화면 밖 목적지 화살표
+  const a = $('guideArrow');
+  _v.set(tgt.x, R.heightAt(tgt.x, tgt.z) + 2, tgt.z).project(stage.camera);
+  const behind = _v.z > 1;
+  let sx = _v.x, sy = _v.y;
+  if (behind) { sx = -sx; sy = -sy; }
+  const inside = !behind && Math.abs(sx) < 0.85 && Math.abs(sy) < 0.8;
+  if (inside) a.classList.add('hidden');
+  else {
+    const ang = Math.atan2(-sy, sx);
+    const k = 1 / Math.max(Math.abs(sx) / 0.86, Math.abs(sy) / 0.78, 1e-3);
+    const ex = (sx * k * 0.5 + 0.5) * window.innerWidth, ey = (-sy * k * 0.5 + 0.5) * window.innerHeight;
+    a.style.left = ex + 'px'; a.style.top = ey + 'px';
+    a.querySelector('i').style.transform = `rotate(${ang}rad)`;
+    a.querySelector('span').textContent = `${lb.icon} ${Math.round(len)}m`;
+    a.classList.remove('hidden');
+  }
+  const dots = S.world?.userData.guideDots;
+  if (dots) dots.material.opacity = 0.55 + Math.sin(performance.now() / 260) * 0.2;
+}
+const GUIDE_MAX = 90;
+function drawGuideDots() {
+  const w = S.world;
+  if (!w) return;
+  let dots = w.userData.guideDots;
+  if (!dots) {
+    const geo = new THREE.CircleGeometry(0.6, 14); geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffa000, transparent: true, opacity: 0.8, depthWrite: false });
+    dots = new THREE.InstancedMesh(geo, mat, GUIDE_MAX);
+    dots.renderOrder = 3; dots.frustumCulled = false;
+    w.add(dots); w.userData.guideDots = dots;
+  }
+  const g = S.guide, pts = g?.path?.pts;
+  if (!pts || pts.length < 2) { dots.visible = false; return; }
+  // 2m 간격 점선 (발자국 느낌), 가까운 곳부터 최대 90개
+  const m = new THREE.Matrix4();
+  let n = 0, carry = 1;
+  for (let i = 1; i < pts.length && n < GUIDE_MAX; i++) {
+    const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
+    const L = Math.hypot(bx - ax, bz - az);
+    for (let d = carry; d < L && n < GUIDE_MAX; d += 2.2) {
+      const x = ax + (bx - ax) * d / L, z = az + (bz - az) * d / L;
+      m.makeTranslation(x, R.heightAt(x, z) + 0.09, z);
+      dots.setMatrixAt(n++, m);
+      carry = d + 2.2 - L;
+    }
+    if (L < carry) carry -= L;
+  }
+  dots.count = n; dots.instanceMatrix.needsUpdate = true; dots.visible = true;
 }
 
 function questTarget() {
@@ -567,7 +681,23 @@ function renderQuest(reset) {
     $('goalText').textContent = '🎯 ' + ROLES[sim.roleIndex].goal;
     $('questList').innerHTML = sim.questState().map(q => `<li class="${q.done ? 'done' : ''}">${esc(q.text)}</li>`).join('');
   }
+  // 지금 할 일 1개
+  let cur = null;
+  if (sim.freeRoam || sim.outcome) {
+    const t = FREE_TASKS[sim.roleKey].tasks.find(t => !t.check(S.nb));
+    cur = t ? t.text : '새 탐정 임무를 모두 해냈어요! 주민회의를 준비해요';
+  } else {
+    const q = sim.questState().find(q => !q.done);
+    cur = q ? q.text : '기록을 마무리해요';
+  }
+  const cm = $('curMission');
+  const ch = `<span class="cm-t">👉 ${esc(cur)}</span><span class="cm-g">🧭 ${S.guide ? '길 안내 중' : '길 안내'}</span>`;
+  if (cm.innerHTML !== ch) cm.innerHTML = ch;
+  cm.classList.toggle('on', !!S.guide);
   const c = nbCounts();
+  const goals = [[c.photos, PHOTO_GOAL], [c.laws, 6], [c.res, RES_GOAL], [c.cases, 3], [c.zq, ZONE_QUESTS.length]];
+  const dn = goals.reduce((a, [v, g]) => a + Math.min(v, g), 0), tot = goals.reduce((a, [, g]) => a + g, 0);
+  $('questProg').innerHTML = `🔍 미션 <b>${dn}</b>/${tot}`;
   const row = (ok, txt) => `<li class="${ok ? 'done' : ''}">${txt}</li>`;
   $('missionList').innerHTML = row(c.photos >= PHOTO_GOAL, `📸 장벽 증거 사진 <b>${c.photos}</b>/${PHOTO_GOAL}`) + row(c.laws >= 6, `📜 법전 페이지 <b>${c.laws}</b>/6`)
     + row(c.res >= RES_GOAL, `📒 건강자원 도감 <b>${c.res}</b>/${RES_GOAL}`) + row(c.cases >= 3, `⚖️ 침해 사례 사건 <b>${c.cases}</b>/3`) + row(c.zq >= ZONE_QUESTS.length, `🔑 건강권 낱말 카드 <b>${c.zq}</b>/${ZONE_QUESTS.length}`) + zqQuestRows() + `<li class="plain">🤝 마을 사람과 대화 <b>${c.talks}</b></li>`;
@@ -1311,10 +1441,8 @@ function continueExplore() {
 
 function nearestMission() {
   const sim = S.sim;
+  // 아직 발견하지 않은 증거·법전·자원 위치는 알려 주지 않아요(사람·주민 부탁만 안내)
   const cands = [
-    ...S.scrolls.map(s => ({ x: s.law.x, z: s.law.z })),
-    ...S.spots.map(s => ({ x: s.def.x, z: s.def.z })),
-    ...S.marks.map(s => ({ x: s.def.x, z: s.def.z })),
     ...S.npcs.filter(n => !S.nb.talked[n.def.id]).map(n => ({ x: n.def.x, z: n.def.z })),
     ...zqTargets()
   ];
@@ -1837,6 +1965,7 @@ function setZoom(z) {
 }
 const mm = $('minimap').getContext('2d');
 // 지도 그리기 공통: 바닥 그림 + 길·건물·표시
+const BLD_ICON = { school: '🏫', counsel: '💬', shelter: '🧊', hall: '🏛️', houseG: '🏠', houseJ: '🏠', center: '🏢', pharmacy: '💊', fire119: '🚒', library: '📚' };
 function paintMap(ctx, W, H, view, opt = {}) {
   const sim = S.sim;
   const sx = W / (view.maxX - view.minX), sz = H / (view.maxZ - view.minZ);
@@ -1866,30 +1995,57 @@ function paintMap(ctx, W, H, view, opt = {}) {
   for (const gh of R.GREENHOUSES) { ctx.fillStyle = '#eef6fa'; ctx.fillRect(px(gh.x - gh.w / 2), pz(gh.z - gh.d / 2), gh.w * sx, gh.d * sz); }
   const st = sim.stopPlace;
   const dr = opt.big ? 1.6 : 1;
+  const visited = S.visited || (S.visited = new Set());
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const b of R.BUILDINGS) {
+    if (Math.hypot(b.x - sim.x, b.z - sim.z) < Math.max(b.w, b.d) / 2 + 7) visited.add(b.id);
+    const ic = BLD_ICON[b.id];
+    if (!ic) continue;
+    ctx.globalAlpha = visited.has(b.id) ? 1 : 0.55;
+    ctx.font = `${Math.round((opt.big ? 20 : 12) * (visited.has(b.id) ? 1 : 0.85))}px sans-serif`;
+    ctx.fillText(ic, px(b.x), pz(b.z));
+  }
+  ctx.globalAlpha = 1;
   ctx.fillStyle = '#2aa6d6'; ctx.beginPath(); ctx.arc(px(st.x), pz(st.z), 4 * dr, 0, 7); ctx.fill();
   const dot = (x, z, c, r = 2.6) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(px(x), pz(z), r * dr, 0, 7); ctx.fill(); };
   for (const n of S.npcs) if (!S.nb.talked[n.def.id]) dot(n.def.x, n.def.z, '#4fa3e0', 2.2);
-  for (const m of S.marks) dot(m.def.x, m.def.z, '#3d9970');
-  for (const sp of S.spots) dot(sp.def.x, sp.def.z, '#ff7a00', 3);
+  // 아직 발견하지 않은 물건은 가까이 가 본 뒤에만 지도에 나타나요(정답 위치 미리 공개 안 함)
+  const seen = S.seenItems || (S.seenItems = new Set());
+  const SEE = 22;
+  const vis = (id, x, z) => { if (seen.has(id)) return true; if (Math.hypot(x - sim.x, z - sim.z) < SEE) { seen.add(id); return true; } return false; };
+  for (const m of S.marks) if (vis('m' + m.def.id, m.def.x, m.def.z)) dot(m.def.x, m.def.z, '#3d9970');
+  for (const sp of S.spots) if (vis('s' + sp.def.id, sp.def.x, sp.def.z)) dot(sp.def.x, sp.def.z, '#ff7a00', 3);
+  // 찍은 증거 위치 기록
+  const spotPos = S._spotPos || (S._spotPos = Object.fromEntries(photoSpots(sim.picks).map(p => [p.id, p])));
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = `${Math.round(11 * dr)}px sans-serif`;
+  for (const id in S.nb.tags) { const p = spotPos[id]; if (p) ctx.fillText('📸', px(p.x), pz(p.z)); }
   for (const zq of S.zqs || []) { const st = zqSt(zq.q.id); if (st !== 'done') dot(zq.q.giver.x, zq.q.giver.z, '#9b59d0', st === 'ready' ? 4 : 3.2); if (st === 'active') { for (const it of zq.items) if (it.m.visible) dot(it.it.x, it.it.z, '#c27be8', 2.4); if (zq.goal) dot(zq.q.task.x, zq.q.task.z, '#c27be8', 3); } }
-  for (const sc of S.scrolls) { ctx.fillStyle = '#d9a734'; ctx.fillRect(px(sc.law.x) - 3 * dr, pz(sc.law.z) - 3 * dr, 6 * dr, 6 * dr); }
+  for (const sc of S.scrolls) { if (!vis('l' + sc.law.id, sc.law.x, sc.law.z)) continue; ctx.fillStyle = '#d9a734'; ctx.fillRect(px(sc.law.x) - 3 * dr, pz(sc.law.z) - 3 * dr, 6 * dr, 6 * dr); }
   if (opt.big) {
     ctx.font = '800 15px "Pretendard","Malgun Gothic",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const tag = (t, x, z) => { const w = ctx.measureText(t).width + 14; ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.beginPath(); ctx.roundRect(px(x) - w / 2, pz(z) - 12, w, 24, 12); ctx.fill(); ctx.fillStyle = '#2b2f36'; ctx.fillText(t, px(x), pz(z)); };
     for (const zn of R.ZONES) tag(`${S.zonesSeen?.has(zn.id) ? '' : '❓ '}${zn.icon} ${zn.name}`, zn.label[0], zn.label[1]);
     for (const b of R.BUILDINGS) if (b.label) { ctx.font = '700 11px "Pretendard","Malgun Gothic",sans-serif'; ctx.fillStyle = '#2b2f36'; ctx.fillText(b.label.replace(/ 💊/, ''), px(b.x), pz(b.z + b.d / 2 + 3)); }
   }
-  const t = questTarget();
+  const t = guideTargetNow();
   if (t) { ctx.strokeStyle = '#ff9d00'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(px(t.x), pz(t.z), (7 + Math.sin(performance.now() / 250) * 1.5) * dr, 0, 7); ctx.stroke(); }
   if (S.bus?.visible) { ctx.fillStyle = '#2f9e6e'; ctx.fillRect(px(S.bus.position.x) - 4 * dr, pz(S.bus.position.z) - 3 * dr, 8 * dr, 6 * dr); }
   ctx.fillStyle = ROLES[sim.roleIndex].accentColor; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.arc(px(sim.x), pz(sim.z), 5.5 * dr, 0, 7); ctx.fill(); ctx.stroke();
-  const b = camBasis();
-  ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px(sim.x), pz(sim.z)); ctx.lineTo(px(sim.x) + b.fx * 14 * dr, pz(sim.z) + b.fz * 14 * dr); ctx.stroke();
+  // 바라보는 방향 삼각형
+  const f = S.face || { x: 0, z: -1 };
+  const hx = px(sim.x), hz = pz(sim.z), L = 13 * dr, wv = 5 * dr;
+  ctx.fillStyle = ROLES[sim.roleIndex].accentColor; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(hx + f.x * L, hz + f.z * L); ctx.lineTo(hx + f.x * 5 * dr - f.z * wv, hz + f.z * 5 * dr + f.x * wv); ctx.lineTo(hx + f.x * 5 * dr + f.z * wv, hz + f.z * 5 * dr - f.x * wv); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = ROLES[sim.roleIndex].accentColor; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(hx, hz, 5.5 * dr, 0, 7); ctx.fill(); ctx.stroke();
+  // 길 안내 선
+  if (S.guide?.path) { ctx.strokeStyle = 'rgba(255,157,0,.85)'; ctx.setLineDash([4 * dr, 4 * dr]); ctx.lineWidth = 2.5 * dr; ctx.beginPath(); S.guide.path.pts.forEach(([x, z], i) => i ? ctx.lineTo(px(x), pz(z)) : ctx.moveTo(px(x), pz(z))); ctx.stroke(); ctx.setLineDash([]); }
 }
 function drawMinimap() {
   const c = $('minimap');
-  if (c.classList.contains('hidden') || !S.sim) return;
+  if (!c.offsetParent || !S.sim) return;
   // 플레이어 가운데, 줌에 따라 보이는 범위가 달라져요
   const span = 90 + 50 * Math.min(2, S.cam.zoom), aspect = c.height / c.width;
   const WD = R.WORLD, sim = S.sim;
@@ -1903,8 +2059,9 @@ function openBigMap() {
   const W = 900, H = Math.round(W * (WD.maxZ - WD.minZ) / (WD.maxX - WD.minX));
   $('modalCard').classList.add('wide');
   openModal(`<h2>🗺️ 마을 전체 지도</h2>
-    <canvas id="bigMap" width="${W}" height="${H}" style="display:block;margin:0 auto;max-width:100%;max-height:66vh;border-radius:14px"></canvas>
-    <p class="hint">● 나 · 🟣 구역 퀘스트 주민 · 🟠 증거 · 🟨 법전 · 🔵 사람 · 🟢 건강자원 · 🔶 목표 · 아직 안 가 본 곳은 ❓</p>
+    <canvas id="bigMap" width="${W}" height="${H}" style="display:block;margin:0 auto;max-width:100%;max-height:54vh;border-radius:14px"></canvas>
+    <div class="map-legend"><span>▲ 나와 보는 방향</span><span>🔶 지금 목표</span><span>🔵 만날 사람</span><span>🟣 주민 부탁</span><span>📸 찍은 증거</span><span>🟠 가까이서 본 증거 지점</span><span>🟨 가까이서 본 법전</span><span>🟢 건강자원</span><span>🚏 파란 점: 정류장</span><span>흐린 아이콘·❓: 아직 안 가 본 곳</span></div>
+    <p class="hint">👆 지도에서 가고 싶은 곳을 누르면 그곳까지 길을 안내해요.</p>
     <button class="btn primary" id="bmX">닫기</button>`, m => {
     const cv = m.querySelector('#bigMap');
     const ctx = cv.getContext('2d');
@@ -1912,6 +2069,18 @@ function openBigMap() {
     const loop = () => { if (!alive || !S.sim || $('modal').classList.contains('hidden')) return; paintMap(ctx, W, H, WD, { big: true }); requestAnimationFrame(loop); };
     loop();
     m.querySelector('#bmX').onclick = () => { alive = false; closeModal(); };
+    cv.onclick = ev => {
+      const r = cv.getBoundingClientRect();
+      const x = WD.minX + (ev.clientX - r.left) / r.width * (WD.maxX - WD.minX);
+      const z = WD.minZ + (ev.clientY - r.top) / r.height * (WD.maxZ - WD.minZ);
+      let name = '지도에서 고른 곳', icon = '📍', best = 14;
+      for (const b of R.BUILDINGS) { const d = Math.hypot(b.x - x, b.z - z); if (b.label && d < best) { best = d; name = b.label.replace(/ 💊/, ''); icon = BLD_ICON[b.id] || '🏠'; } }
+      for (const zn of R.ZONES) if (Math.hypot(zn.label[0] - x, zn.label[1] - z) < 12 && best >= 14) { name = zn.name; icon = zn.icon; }
+      alive = false; closeModal();
+      startGuide({ x, z, r: 2, name, icon });
+      renderQuest();
+    };
+    cv.style.cursor = 'crosshair';
   });
 }
 
@@ -1973,6 +2142,7 @@ window.addEventListener('keydown', e => {
   if (e.target.matches('input, textarea, select')) return;
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   S.input.keys.add(e.code);
+  if (S.tutOn && ['Space', 'Enter', 'Escape', 'KeyE'].includes(e.code)) { hideTutorial(); return; }
   if ((e.code === 'Space' || e.code === 'Enter') && !$('vn').classList.contains('hidden')) { vnAdvance(); return; }
   if ((e.code === 'Space' || e.code === 'KeyE' || e.code === 'Enter') && !S.modalOpen) {
     const btn = $('actions').querySelector('.big');
@@ -1980,19 +2150,71 @@ window.addEventListener('keydown', e => {
   }
   if (e.code === 'Equal' || e.code === 'NumpadAdd') setZoom(S.cam.zoom / 1.2);
   if (e.code === 'Minus' || e.code === 'NumpadSubtract') setZoom(S.cam.zoom * 1.2);
-  if (e.code === 'KeyM' && S.mode === 'village') openBigMap();
+  if (e.code === 'KeyM' && S.mode === 'village') { if (S.modalOpen && $('bigMap')) closeModal(); else openBigMap(); }
+  if (e.code === 'KeyN' && S.mode === 'village' && !S.modalOpen && $('vn').classList.contains('hidden')) openNotebook();
+  if (e.code === 'KeyG' && S.mode === 'village' && !S.modalOpen) { if (S.guide) stopGuide(); else startGuide(); renderQuest(); }
+  if (e.code === 'Escape' && S.modalOpen) { // 꼭 골라야 하는 창은 그대로, 닫기 버튼이 있는 창만 닫아요
+    const btn = [...$('modalCard').querySelectorAll('button')].find(b => /^(닫기|나중에|돌아가기|취소)/.test(b.textContent.trim()));
+    if (btn) btn.click();
+  }
   if (e.code === 'KeyQ') S.cam.yaw += 0.25;
   if (e.code === 'KeyR') S.cam.yaw -= 0.25;
 });
 window.addEventListener('keyup', e => S.input.keys.delete(e.code));
 window.addEventListener('blur', () => S.input.keys.clear());
 window.addEventListener('resize', () => stage.resize());
-$('questToggle').onclick = () => $('questBox').classList.toggle('collapsed');
+// ───────── 10초 조작 튜토리얼 ─────────
+function showTutorial(force) {
+  S.tutPending = false;
+  if (!force && localStorage.getItem('makcha_tut') === 'never') return;
+  const joyOn = useJoystick();
+  const items = joyOn ? [
+    ['🕹️', '왼쪽 아래 동그라미를 끌어 걷기'], ['👆', '오른쪽 아래 큰 버튼으로 대화·조사'], ['🤏', '두 손가락으로 벌리면 확대, 오므리면 축소'],
+    ['🔄', '빈 화면을 끌면 시점 돌리기'], ['🗺️', '왼쪽 지도 버튼: 전체 지도'], ['🧭', '"지금 할 일"을 누르면 길 안내']
+  ] : [
+    ['⌨️', '<b>W A S D</b> 또는 <b>방향키</b>로 걷기'], ['🅴', '<b>E</b> / <b>Space</b>: 대화·조사·대화 넘기기'], ['🗺️', '<b>M</b>: 전체 지도 · <b>N</b>: 탐정 노트'],
+    ['🖱️', '<b>마우스 휠</b>: 확대·축소 · 끌기: 시점 돌리기'], ['🧭', '<b>G</b> 또는 "지금 할 일" 누르기: 길 안내'], ['⎋', '<b>ESC</b>: 창 닫기']
+  ];
+  $('tutBody').innerHTML = items.map(([i, t]) => `<div class="tut-item"><span>${i}</span><p>${t}</p></div>`).join('');
+  $('tutorial').classList.remove('hidden');
+  S.tutOn = true;
+  const bar = $('tutBar'); bar.style.transition = 'none'; bar.style.width = '100%';
+  requestAnimationFrame(() => { bar.style.transition = 'width 10s linear'; bar.style.width = '0%'; });
+  clearTimeout(S.tutTimer);
+  S.tutTimer = setTimeout(hideTutorial, 10000);
+}
+function hideTutorial() {
+  clearTimeout(S.tutTimer);
+  if ($('tutNever').checked) localStorage.setItem('makcha_tut', 'never');
+  $('tutorial').classList.add('hidden');
+  S.tutOn = false;
+}
+$('tutSkip').onclick = hideTutorial;
+
+function setQuestOpen(open) {
+  $('questBox').classList.toggle('open', open);
+  $('questToggle').setAttribute('aria-expanded', open);
+  $('questCaret').textContent = open ? '▴ 접기' : '▾ 펼치기';
+}
+$('questToggle').onclick = () => setQuestOpen(!$('questBox').classList.contains('open'));
+$('curMission').onclick = () => { if (S.guide) stopGuide(); else startGuide(); renderQuest(); };
+$('guideOff').onclick = () => { stopGuide(); renderQuest(); };
+// 미니맵 크기: 보통 → 크게 → 접기
+const MM_SIZES = ['m', 'l', 'off'];
+function applyMm() { const v = localStorage.getItem('makcha_mm') || 'm'; $('mmWrap').dataset.size = v; }
+$('mmSize').onclick = () => { const v = localStorage.getItem('makcha_mm') || 'm'; localStorage.setItem('makcha_mm', MM_SIZES[(MM_SIZES.indexOf(v) + 1) % 3]); applyMm(); };
+applyMm();
+// 조작 방식: 자동(터치 화면이면 조이스틱) · 키보드 · 터치
+function ctrlMode() { return localStorage.getItem('makcha_ctrl') || 'auto'; }
+function isTouchDevice() { return matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches; }
+function useJoystick() { const m = ctrlMode(); return m === 'touch' || (m === 'auto' && isTouchDevice()); }
 $('nbBtn').onclick = () => openNotebook();
 $('menuBtn').onclick = () => {
   const inClass = S.net && !S.net.teacher;
   openModal(`<h2>메뉴</h2>
-    <p class="hint">조작: 조이스틱 또는 방향키(WASD)로 이동 · 빈 화면을 끌면 시점 회전 · 스페이스/E로 큰 버튼 누르기</p>
+    <p class="hint">조작: 조이스틱 또는 방향키(WASD)로 이동 · 빈 화면을 끌면 시점 회전 · E/Space 큰 버튼 · M 지도 · N 노트 · G 길 안내 · ESC 닫기</p>
+    <div class="ctrl-pick"><b>🎮 조작 방식</b>${[['auto', '자동'], ['keys', '키보드·마우스'], ['touch', '터치(조이스틱)']].map(([k, t]) => `<button class="chip ${ctrlMode() === k ? 'on' : ''}" data-ctrl="${k}">${t}</button>`).join('')}</div>
+    ${S.mode === 'village' ? '<button class="choice" id="mTut">🎮 조작 방법 다시 보기</button>' : ''}
     ${inClass ? `<p>방 코드 <b>${esc(S.net.code)}</b> · ${S.view.group + 1}모둠 ${esc(ROLES[S.view.role].name)}</p>` : ''}
     ${S.mode === 'village' && S.ctx?.kind !== 'first' && S.ctx?.kind !== 'replay' ? '<button class="choice" id="mRe">처음부터 다시 걷기</button>' : ''}
     ${inClass && S.mode === 'village' && ['pilot', 'retry'].includes(S.ctx?.kind) ? '<button class="choice" id="mBack">수업 화면으로 돌아가기</button>' : ''}
@@ -2000,6 +2222,13 @@ $('menuBtn').onclick = () => {
     <button class="choice" id="mHome">${inClass ? '수업 나가기 (다시 들어오면 같은 자리로 복귀)' : '처음 화면으로'}</button>
     <button class="btn ghost" id="mX">닫기</button>`, m => {
     m.querySelector('#mX').onclick = closeModal;
+    m.querySelectorAll('[data-ctrl]').forEach(b => b.onclick = () => {
+      localStorage.setItem('makcha_ctrl', b.dataset.ctrl);
+      m.querySelectorAll('[data-ctrl]').forEach(x => x.classList.toggle('on', x === b));
+      if (S.mode === 'village') $('joy').classList.toggle('hidden', !useJoystick());
+    });
+    const tu = m.querySelector('#mTut');
+    if (tu) tu.onclick = () => { closeModal(); showTutorial(true); };
     const re = m.querySelector('#mRe');
     if (re) re.onclick = () => { closeModal(); startVillage(S.ctx.roleIdx, S.ctx.picks, S.ctx); };
     const mb = m.querySelector('#mBack');

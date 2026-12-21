@@ -670,3 +670,73 @@ export class PlaySim {
     return QUESTS[this.roleKey].map(q => ({ ...q, done: !!this.done[q.id] }));
   }
 }
+
+// ───────── 길 안내: 실제로 걸을 수 있는 길 찾기 (A*, 2m 칸) ─────────
+// 건물·물·높은 벽은 지나가지 않고, 준호는 계단을 내려가지 않아요.
+// 옥순 할머니·소라는 계단을 피할 수 있으면 피해서(비용↑) 안내해요.
+const PF_CELL = 2;
+const _pfCache = new Map();
+function pfGrid() {
+  const nx = Math.floor((WORLD.maxX - WORLD.minX) / PF_CELL) + 1, nz = Math.floor((WORLD.maxZ - WORLD.minZ) / PF_CELL) + 1;
+  if (_pfCache.has('g')) return _pfCache.get('g');
+  const open = new Uint8Array(nx * nz), h = new Float32Array(nx * nz);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const x = WORLD.minX + i * PF_CELL, z = WORLD.minZ + j * PF_CELL, k = j * nx + i;
+    open[k] = insideBuilding(x, z, 0.9) || blockedAt(x, z) ? 0 : 1;
+    h[k] = heightAt(x, z);
+  }
+  const g = { nx, nz, open, h };
+  _pfCache.set('g', g);
+  return g;
+}
+export function findPath(x0, z0, x1, z1, roleKey = 'free') {
+  const g = pfGrid(), { nx, nz, open, h } = g;
+  const ci = x => Math.max(0, Math.min(nx - 1, Math.round((x - WORLD.minX) / PF_CELL)));
+  const cj = z => Math.max(0, Math.min(nz - 1, Math.round((z - WORLD.minZ) / PF_CELL)));
+  const near = (i, j) => { // 가장 가까운 열린 칸
+    if (open[j * nx + i]) return j * nx + i;
+    for (let r = 1; r < 8; r++) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+      const a = i + di, b = j + dj;
+      if (a >= 0 && b >= 0 && a < nx && b < nz && open[b * nx + a]) return b * nx + a;
+    }
+    return -1;
+  };
+  const s = near(ci(x0), cj(z0)), t = near(ci(x1), cj(z1));
+  if (s < 0 || t < 0) return null;
+  const ti = t % nx, tj = (t / nx) | 0;
+  const gS = new Float32Array(nx * nz).fill(Infinity), from = new Int32Array(nx * nz).fill(-1), closed = new Uint8Array(nx * nz);
+  const heap = [], push = (k, f) => { heap.push([f, k]); let c = heap.length - 1; while (c > 0) { const p = (c - 1) >> 1; if (heap[p][0] <= heap[c][0]) break; [heap[p], heap[c]] = [heap[c], heap[p]]; c = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === c) break; [heap[m], heap[c]] = [heap[c], heap[m]]; c = m; } } return top; };
+  gS[s] = 0; push(s, 0);
+  const D = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]];
+  let found = false, guard = 0;
+  while (heap.length && guard++ < 200000) {
+    const [, k] = pop();
+    if (closed[k]) continue; closed[k] = 1;
+    if (k === t) { found = true; break; }
+    const i = k % nx, j = (k / nx) | 0;
+    const x = WORLD.minX + i * PF_CELL, z = WORLD.minZ + j * PF_CELL;
+    for (const [di, dj, c] of D) {
+      const a = i + di, b = j + dj;
+      if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
+      const n = b * nx + a;
+      if (!open[n] || closed[n]) continue;
+      if (di && dj && (!open[j * nx + a] || !open[b * nx + i])) continue; // 모서리 끼어 가기 금지
+      if (Math.abs(h[n] - h[k]) > 1.6) continue; // 벽·절벽
+      const xn = WORLD.minX + a * PF_CELL, zn = WORLD.minZ + b * PF_CELL;
+      const st = onStairs(xn, zn);
+      if (roleKey === 'junho' && st && !onStairs(x, z)) continue;
+      let cost = c * PF_CELL;
+      if (st) cost *= roleKey === 'oksun' ? 6 : 2;
+      const ng = gS[k] + cost;
+      if (ng < gS[n]) { gS[n] = ng; from[n] = k; push(n, ng + Math.hypot(a - ti, b - tj) * PF_CELL); }
+    }
+  }
+  if (!found) return null;
+  const pts = [];
+  for (let k = t; k >= 0; k = from[k]) pts.push([WORLD.minX + (k % nx) * PF_CELL, WORLD.minZ + ((k / nx) | 0) * PF_CELL]);
+  pts.reverse();
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  return { pts, len };
+}

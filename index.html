@@ -77,24 +77,34 @@
     </div>
   </div>
   <div id="clockBox"><div class="hot">☀️ 35°C 폭염경보</div><div id="clock">15:50</div><div id="busInfo"></div></div>
+  <div id="guideBox" class="hidden"><div id="guideInfo"></div><button id="guideOff" aria-label="길 안내 끄기">✕ 끄기</button></div>
+  <div id="guideArrow" class="hidden"><i>➤</i><span></span></div>
   <div id="questBox">
-    <button id="questToggle" class="qt">📋 퀘스트</button>
-    <div id="questBody">
+    <button id="questToggle" class="qt" aria-expanded="false">📋 지금 할 일 <span id="questProg"></span><em id="questCaret">▾ 펼치기</em></button>
+    <div id="questMain">
       <div id="goalText"></div>
+      <button id="curMission" class="cur-mission"></button>
+    </div>
+    <div id="questBody">
       <ul id="questList"></ul>
       <div id="missionHead">🔍 탐정 미션</div>
       <ul id="missionList"></ul>
-      <button id="nbBtn" class="btn soft">📓 탐정 노트 보기</button>
       <div id="barrierHead">🚧 발견한 어려움 <b id="barrierCount">0</b></div>
       <ul id="barrierList"></ul>
     </div>
   </div>
-  <canvas id="minimap" width="300" height="200" title="눌러서 전체 지도"></canvas>
+  <div id="mmWrap">
+    <canvas id="minimap" width="300" height="200" title="눌러서 전체 지도"></canvas>
+    <div class="mm-btns">
+      <button id="nbBtn" class="side-btn" title="탐정 노트 (N)">📓<small>노트</small></button>
+      <button id="mmSize" class="side-btn" title="미니맵 크기">🔍<small>지도 크기</small></button>
+    </div>
+  </div>
   <div id="zoomBar">
+    <button id="mapBtn" class="round" aria-label="전체 지도 (M)" title="전체 지도 (M)">🗺️</button>
     <button id="zoomIn" class="round" aria-label="가까이">＋</button>
     <div class="zoom-track"><i id="zoomLevel"></i></div>
     <button id="zoomOut" class="round" aria-label="멀리">－</button>
-    <button id="mapBtn" class="round" aria-label="전체 지도">🗺️</button>
   </div>
   <div id="bubble" class="hidden"></div>
   <div id="toasts"></div>
@@ -103,6 +113,15 @@
   <div id="hallSheet" class="hidden"></div>
   <button id="menuBtn" class="round">☰</button>
 </section>
+
+<div id="tutorial" class="hidden" role="dialog" aria-label="조작 방법">
+    <div class="tut-card">
+      <h3>🎮 이렇게 움직여요</h3>
+      <div id="tutBody" class="tut-grid"></div>
+      <div class="tut-bar"><i id="tutBar"></i></div>
+      <div class="tut-btns"><label><input type="checkbox" id="tutNever"> 다음부터 보지 않기</label><button id="tutSkip" class="btn primary">알겠어요! 시작 ▶</button></div>
+    </div>
+</div>
 
 <!-- 모달 -->
 <div id="modal" class="hidden"><div id="modalCard"></div></div>
