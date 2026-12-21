@@ -10,6 +10,7 @@ import * as R from './rules.js';
 import { groundMap } from './world.js';
 import { paintedScene } from './scenes.js';
 import * as NET from './net.js';
+import { openProposal, proposalHTML, printProposal } from './proposal.js';
 import {
   GAME_TITLE, TAGS, TAG_IDS, LAWS, RESOURCES, VILLAGERS, CASES, CASE_IDS, ROAD_ZONE, photoSpots, PHOTO_GOAL, RES_GOAL,
   OWNERS, STEPS6, PHASE_INFO, RIGHTS, ZONE_QUESTS, ZQ_SENTENCE, FREE_TASKS
@@ -695,11 +696,14 @@ function renderQuest(reset) {
   if (cm.innerHTML !== ch) cm.innerHTML = ch;
   cm.classList.toggle('on', !!S.guide);
   const c = nbCounts();
-  const goals = [[c.photos, PHOTO_GOAL], [c.laws, 6], [c.res, RES_GOAL], [c.cases, 3], [c.zq, ZONE_QUESTS.length]];
-  const dn = goals.reduce((a, [v, g]) => a + Math.min(v, g), 0), tot = goals.reduce((a, [, g]) => a + g, 0);
-  $('questProg').innerHTML = `🔍 미션 <b>${dn}</b>/${tot}`;
+  const MS = missionState(c);
+  $('questProg').innerHTML = `⭐ 필수 <b>${MS.reqDone}</b>/${MS.req.length} · 🎁 ${MS.optDone}/${MS.opt.length}`;
   const row = (ok, txt) => `<li class="${ok ? 'done' : ''}">${txt}</li>`;
-  $('missionList').innerHTML = row(c.photos >= PHOTO_GOAL, `📸 장벽 증거 사진 <b>${c.photos}</b>/${PHOTO_GOAL}`) + row(c.laws >= 6, `📜 법전 페이지 <b>${c.laws}</b>/6`)
+  const M = missionState(c);
+  $('missionList').innerHTML = `<li class="plain sub">⭐ 필수 미션 <b>${M.reqDone}</b>/${M.req.length}</li>` + M.req.map(m => row(m.ok, m.html)).join('')
+    + (M.reqDone === M.req.length ? '<li class="plain good">✅ 필수 미션 완료! 주민회의 준비 끝</li>' : '')
+    + `<li class="plain sub">🎁 도전 미션(선택) <b>${M.optDone}</b>/${M.opt.length}</li>` + M.opt.map(m => row(m.ok, m.html)).join('') + zqQuestRows();
+  if (M.reqDone === M.req.length && !S.reqBanner) { S.reqBanner = true; banner('⭐ 필수 미션 완료!', '이제 주민회의에 참여할 수 있어요. 도전 미션도 해 볼까요?'); }
     + row(c.res >= RES_GOAL, `📒 건강자원 도감 <b>${c.res}</b>/${RES_GOAL}`) + row(c.cases >= 3, `⚖️ 침해 사례 사건 <b>${c.cases}</b>/3`) + row(c.zq >= ZONE_QUESTS.length, `🔑 건강권 낱말 카드 <b>${c.zq}</b>/${ZONE_QUESTS.length}`) + zqQuestRows() + `<li class="plain">🤝 마을 사람과 대화 <b>${c.talks}</b></li>`;
   $('barrierCount').textContent = sim.barriers.length;
   $('barrierList').innerHTML = sim.barriers.slice(-3).map(b => `<li>${TAGS[b.tag]?.emoji || ''} <b>${esc(b.place)}</b> ${esc(b.text)}</li>`).join('');
@@ -966,6 +970,29 @@ function saveNb() {
     }, 700);
   }
 }
+// ───────── 3-1 필수·선택 미션 (교사가 수량을 바꿀 수 있어요) ─────────
+function reqCfg() { return { photos: 2, laws: 1, cases: 1, proposal: true, ...(S.view?.req || {}) }; }
+function missionState(c = nbCounts()) {
+  const q = reqCfg(), nb = S.nb || {};
+  const storyDone = !!(S.sim?.outcome || nb.story);
+  const req = [
+    { ok: storyDone, html: '📖 주민 이야기 끝까지 해 보기' },
+    q.photos > 0 && { ok: c.photos >= q.photos, html: `📸 장벽 증거 사진 <b>${Math.min(c.photos, q.photos)}</b>/${q.photos}` },
+    q.laws > 0 && { ok: c.laws >= q.laws, html: `📜 관련 건강권 근거 <b>${Math.min(c.laws, q.laws)}</b>/${q.laws}` },
+    q.cases > 0 && { ok: c.cases >= q.cases, html: `⚖️ 건강권 침해 사례 사건 <b>${Math.min(c.cases, q.cases)}</b>/${q.cases}` },
+    q.proposal && { ok: !!nb.proposal?.saved, html: `📝 마을 개선 방안 제안 <button class="mini-btn" data-act-prop="1">${nb.proposal?.saved ? '고치기' : '쓰기'}</button>` }
+  ].filter(Boolean);
+  const npcN = S.npcs?.length || RESOURCES.filter(r => r.npc).length;
+  const opt = [
+    { ok: c.laws >= LAWS.length, html: `📜 법전 페이지 모두 <b>${c.laws}</b>/${LAWS.length}` },
+    { ok: c.res >= RES_GOAL, html: `📒 건강자원 도감 <b>${Math.min(c.res, RES_GOAL)}</b>/${RES_GOAL}` },
+    { ok: c.zq >= ZONE_QUESTS.length, html: `🔑 건강권 낱말 카드 <b>${c.zq}</b>/${ZONE_QUESTS.length}` },
+    { ok: c.cases >= CASE_IDS.length, html: `⚖️ 침해 사건 모두 <b>${c.cases}</b>/${CASE_IDS.length}` },
+    { ok: c.talks >= npcN, html: `🤝 모든 주민과 대화 <b>${Math.min(c.talks, npcN)}</b>/${npcN}` },
+    { ok: (S.zonesSeen?.size || 0) >= R.ZONES.length, html: `🗺️ 숨겨진 장소 발견 <b>${S.zonesSeen?.size || 0}</b>/${R.ZONES.length}` }
+  ];
+  return { req, opt, reqDone: req.filter(m => m.ok).length, optDone: opt.filter(m => m.ok).length };
+}
 function nbCounts() {
   const nb = S.nb || { laws: {}, res: {}, cases: {}, tags: {}, talked: {} };
   const ok = o => Object.values(o).filter(Boolean).length;
@@ -1224,6 +1251,18 @@ function openZqFinal() {
     <button class="btn primary" id="ok">계속 탐사하기</button>`, m => m.querySelector('#ok').onclick = closeModal);
 }
 
+// 법전 카드: ① 명칭·성격 ② 원문 ③ 쉬운 해설 ④ 우리 마을 ⑤ 회의에서 쓰는 근거
+function lawCardFull(l, mark, badge = '') {
+  const txt = mark ? esc(l.text).replace(esc(l.blank), `<mark>${esc(l.blank)}</mark>`) : esc(l.text);
+  return `<div class="lawcard full"><span class="scope ${l.scope === '세계' ? 'w' : ''}">${esc(l.scope)}</span><span class="ltype">${esc(l.type || '')}</span><b>${esc(l.src)}</b> ${badge}
+    <p class="ltext">“${txt}”</p>${l.note ? `<p class="lnote">※ ${esc(l.note)}</p>` : ''}
+    <details><summary>쉽게 풀어 보기 · 우리 마을과 연결</summary>
+      <p><b>📘 어떤 문서?</b> ${esc(l.kind || '')}</p>
+      <p><b>🗣️ 쉬운 해설</b> ${esc(l.easy || '')}</p>
+      <p><b>🏘️ 우리 마을 사례</b> ${esc(l.local || '')}</p>
+      <p><b>🙋 주민회의 근거 문장</b> “${esc(l.use || '')}”</p>
+    </details></div>`;
+}
 function blankText(law) {
   return esc(law.text).replace(esc(law.blank), '<span class="blank">______</span>');
 }
@@ -1242,8 +1281,7 @@ function openLawQuiz(sc) {
       removeObj(sc.o); S.scrolls = S.scrolls.filter(x => x !== sc);
       saveNb();
       openModal(`<h2>${ok ? '✅ 정답!' : '❌ 아쉬워요'}</h2>
-        <div class="lawcard"><span class="scope ${law.scope === '세계' ? 'w' : ''}">${esc(law.scope)}</span><b>${esc(law.src)}</b>
-        <p>${esc(law.text).replace(esc(law.blank), `<mark>${esc(law.blank)}</mark>`)}</p></div>
+        ${lawCardFull(law, true)}
         <p class="hint">📓 탐정 노트의 ‘법전’에 저장했어요. (${nbCounts().laws}/6)</p>
         <button class="btn primary" id="ok">계속 탐사하기</button>`, mm => mm.querySelector('#ok').onclick = closeModal);
     });
@@ -1401,7 +1439,7 @@ function openNotebook(tab = 'law') {
   let body = '';
   if (tab === 'law') {
     body = LAWS.map(l => l.id in nb.laws
-      ? `<div class="lawcard"><span class="scope ${l.scope === '세계' ? 'w' : ''}">${esc(l.scope)}</span><b>${esc(l.src)}</b> ${nb.laws[l.id] ? '✅' : '❌'}<p>${esc(l.text)}</p></div>`
+      ? lawCardFull(l, false, nb.laws[l.id] ? '✅' : '❌')
       : `<div class="lawcard locked"><b>${esc(l.src)}</b><p>아직 찾지 못한 페이지예요. 마을의 📜를 찾아보세요.</p></div>`).join('');
   } else if (tab === 'res') {
     const row = kind => RESOURCES.filter(r => r.kind === kind).map(r => `<span class="chip ${r.id in nb.res ? 'on' : ''}" style="--c:${kind === 'human' ? '#4fa3e0' : '#3d9970'}">${r.id in nb.res ? (nb.res[r.id] ? '✅ ' : '❌ ') : '❔ '}${esc(r.name)}</span>`).join('');
@@ -1417,8 +1455,9 @@ function openNotebook(tab = 'law') {
       ${!(id in nb.cases) && nb.later?.[id] && S.sim ? `<button class="btn soft" data-opencase="${id}">📱 지금 확인하기</button>` : ''}</div>`).join('');
   }
   openModal(`<h2>📓 탐정 노트</h2><div class="nbtabs">${tabs.map(([k, l]) => `<button class="chip ${k === tab ? 'on' : ''}" style="--c:#ff7468" data-tab="${k}">${l}</button>`).join('')}</div>
-    <div class="nbbody">${body}</div><p><button class="btn primary" id="ok">닫기</button></p>`, m => {
+    <div class="nbbody">${body}</div><p class="row-sm"><button class="btn gold" id="nbProp">📝 건강권 제안서${nb.proposal?.saved ? ' (저장됨)' : ''}</button><button class="btn primary" id="ok">닫기</button></p>`, m => {
     m.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openNotebook(b.dataset.tab));
+    m.querySelector('#nbProp').onclick = () => startProposal();
     m.querySelector('#ok').onclick = closeModal;
   });
 }
@@ -1536,23 +1575,77 @@ function stepTouchSilent(p) {
 
 // ───────── 결과 ─────────
 function outcomeTag(o) {
-  if (o.arrived) return '<b class="tag-ok">도착 성공</b>';
-  if (o.status === 'partial') return '<b class="tag-mid">절반의 도착</b>';
-  return '<b class="tag-bad">도착하지 못함</b>';
+  const st = resultState(o);
+  return `<b class="tag-${st.cls}">${st.icon} ${st.label}</b>`;
 }
-function resultBody(o, roleIdx) {
+// 결과 상태: 이긴/진 게 아니라 '어떤 권리를 누렸고, 무엇이 어려웠는지'
+function resultState(o, picks) {
+  const goals = o.goals || [];
+  const okN = goals.filter(g => g.ok).length;
+  if (goals.length && okN === goals.length) return picks && picks.length ? { cls: 'ok', icon: '💡', label: '새로운 해결 방법 발견', key: 'solved' } : { cls: 'ok', icon: '🎉', label: '모든 목표 달성', key: 'all' };
+  if (okN > 0 || goals.some(g => g.part)) return { cls: 'mid', icon: '🔸', label: '일부 목표 달성', key: 'part' };
+  return { cls: 'find', icon: '🔍', label: '건강권 장벽 발견!', key: 'barrier' };
+}
+const GOAL_DONE = {
+  '상담을 끝까지 받기': ['상담을 끝까지 받았어요.', '상담을 끝까지 받지 못했어요.', '상담을 중간까지만 받았어요.'],
+  '버스를 타고 집에 가기': ['버스를 타고 집에 갔어요.', '집으로 돌아갈 버스를 이용하지 못했어요.'],
+  '더위를 피할 쉼터에 도착하기': ['시원한 쉼터에 도착했어요.', '더위를 피할 곳에 가지 못했어요.'],
+  '쓰러지지 않고 안전하게 이동하기': ['쓰러지지 않고 안전하게 움직였어요.', '더위 때문에 몸이 위험해졌어요.'],
+  '보호자와 함께 정류장까지 가기': ['보호자와 함께 정류장까지 갔어요.', '정류장까지 가는 길을 찾지 못했어요.'],
+  '버스를 타고 보건지소 진료 받기': ['버스를 타고 보건지소 진료를 받으러 갔어요.', '보건지소에 갈 버스를 이용하지 못했어요.']
+};
+function voiceLine(roleKey, goals) {
+  const ok = goals.map(g => g.ok);
+  if (roleKey === 'sora') {
+    if (ok[0] && ok[1]) return '상담도 끝까지 받고 버스도 탔어! 둘 다 할 수 있는 마을이면 좋겠어.';
+    if (ok[0]) return '오늘은 선생님께 하고 싶은 이야기를 다 했어. 그런데 이제 집에는 어떻게 가지?';
+    if (ok[1]) return '버스는 탔지만… 상담에서 하고 싶은 말을 다 못 했어. 다음엔 둘 다 할 수 있을까?';
+    return '상담도, 버스도 놓쳤어. 내가 뭘 잘못한 걸까? 아니면 시간표가 문제일까?';
+  }
+  if (roleKey === 'oksun') {
+    if (ok[0] && ok[1]) return '아이고, 시원하다. 이렇게 쉴 곳이 가까이 있으면 여름이 덜 무섭지.';
+    if (ok[1]) return '쓰러지진 않았지만, 땡볕을 피할 데가 없으니 너무 힘들구먼.';
+    return '숨이 차고 어지러워… 회관 문만 열려 있었어도 좋았을 텐데.';
+  }
+  if (ok[0] && ok[1]) return '드디어 진료를 받으러 가요! 길이 막히지 않으니까 이렇게 쉬워요.';
+  if (ok[0]) return '정류장까지는 왔는데, 버스를 탈 수가 없었어요. 진료는 언제 받죠?';
+  return '계단 앞에서 돌아서야 했어요. 저도 혼자 갈 수 있는 길이 있으면 좋겠어요.';
+}
+const THINK_Q = {
+  sora: '소라가 상담과 귀가를 모두 누리려면 무엇이 달라져야 할까요?',
+  oksun: '옥순 할머니가 폭염 속에서도 안전하게 쉬려면 마을에 무엇이 필요할까요?',
+  junho: '준호가 보건지소에 스스로 갈 수 있으려면 길과 버스가 어떻게 바뀌어야 할까요?'
+};
+function causeNote(o, roleKey) {
+  // 개인이 시간을 쓴 경우와 사회·환경 장벽을 나누어 보여 줘요
+  const late = o.trail.some(t => /늦게 시작/.test(t.text));
+  const own = late ? `<li>🙋 <b>나의 선택</b> · 상담실에 늦게 도착해서 상담 시간이 줄었어요. 다른 길로 갔다면 달라졌을까요?</li>` : '';
+  const env = o.barriers.length ? `<li>🏘️ <b>마을의 환경·제도</b> · ${o.barriers.map(b => `${esc(b.place)}에서 ${esc(b.text)}`).slice(0, 3).join(' / ')}<br><small>이건 ${esc(ROLES[R.ROLE_KEYS.indexOf(roleKey)].name)}가 노력하지 않아서가 아니라, 마을의 시간표·길·시설 때문에 생긴 어려움이에요.</small></li>` : '';
+  if (!own && !env) return '';
+  return `<h3>🧭 어려움은 어디서 왔을까요?</h3><ul class="cause">${own}${env}</ul>`;
+}
+function resultBody(o, roleIdx, picks) {
   const em = R.EMOTIONS[o.emotion];
+  const roleKey = ['sora', 'oksun', 'junho'][roleIdx];
+  const goals = o.goals || [];
+  const st = resultState(o, picks);
+  const tags = [...new Set(o.barriers.map(b => b.tag).filter(Boolean))];
   return `<div class="result-head"><div class="em">${portrait(roleIdx, o.emotion)}</div>
-      <div>${outcomeTag(o)}<br><b>${esc(o.headline)}</b><br><span class="hint">끝난 시각 ${R.fmt(o.endClock)} · 걸은 시간 약 ${o.walkMinutes}분 · 마음 ${em.emoji} ${em.label}</span></div></div>
-    <h3>🚧 이번에 만난 어려움</h3>
-    ${o.barriers.length ? `<ul class="blist">${o.barriers.map(b => `<li><b>${esc(b.place)}</b> · ${esc(b.text)}</li>`).join('')}</ul>` : '<p class="hint">큰 어려움 없이 도착했어요.</p>'}
-    <details><summary>이동 기록 보기</summary><ul class="timeline">${o.trail.map(t => `<li>${esc(t.text)}</li>`).join('')}</ul></details>`;
+      <div><b class="tag-${st.cls} big">${st.icon} ${st.label}</b><br><b>${esc(o.headline)}</b><br><span class="hint">끝난 시각 ${R.fmt(o.endClock)} · 걸은 시간 약 ${o.walkMinutes}분 · 마음 ${em.emoji} ${em.label}</span></div></div>
+    <ul class="goal-res">${goals.map(g => { const t = GOAL_DONE[g.text] || [g.text, g.text]; return `<li class="${g.ok ? 'ok' : g.part ? 'part' : 'no'}">${g.ok ? '✅' : g.part ? '🔸' : '❌'} ${esc(g.ok ? t[0] : g.part && t[2] ? t[2] : t[1])}</li>`; }).join('')}</ul>
+    <div class="voice">💬 <b>${esc(ROLES[roleIdx].name)}의 이야기</b><p>“${esc(voiceLine(roleKey, goals))}”</p></div>
+    <div class="think">🤔 <b>생각해 보기</b><p>${esc(THINK_Q[roleKey])}</p></div>
+    <h3>🚧 발견한 장벽</h3>
+    ${tags.length ? `<div class="tagrow">${tags.map(t => `<span class="btag">${TAGS[t]?.emoji || ''} ${esc(TAGS[t]?.label || t)}<small>${esc(TAGS[t]?.hint || '')}</small></span>`).join('')}</div>` : '<p class="hint">이번에는 큰 장벽을 만나지 않았어요.</p>'}
+    ${causeNote(o, roleKey)}
+    <details id="trailBox"><summary>🗺️ 이동 기록 보기</summary><ul class="timeline">${o.trail.map(t => `<li>${esc(t.text)}</li>`).join('')}</ul></details>`;
 }
 function showResult() {
   const o = S.sim.outcome;
+  S.lastOutcome = o;
   const ctx = S.ctx;
   const roleIdx = ctx.roleIdx;
-  let html = `<h2>${esc(ROLES[roleIdx].name)}의 오후</h2>${resultBody(o, roleIdx)}`;
+  let html = `<h2>${esc(ROLES[roleIdx].name)}의 오후</h2>${resultBody(o, roleIdx, ctx.picks)}`;
   if (ctx.kind === 'first') {
     html += `<label class="f">가장 힘들었던 순간 한마디 (선택)</label><input class="field" id="note" maxlength="120" placeholder="예: 계단 앞에서 돌아가야 해서 속상했어요">
       <p><button class="btn primary" id="submit">기록 제출하고 탐사 계속하기 🔍</button></p>`;
@@ -1568,9 +1661,9 @@ function showResult() {
       <p><button class="btn primary" id="submit">${ctx.target + 1}모둠에 피드백 보내기</button></p>`;
   } else {
     const inClass = S.net && !S.net.teacher;
-    html += `<p class="row-sm"><button class="btn mint" id="explore">🔍 계속 탐사하기</button><button class="btn primary" id="again">다시 걸어 보기</button>
-      ${inClass ? '<button class="btn soft" id="backClass">수업 화면으로 돌아가기</button>' : '<button class="btn soft" id="change">조건·주민 바꾸기</button>'}
-      <button class="btn ghost" id="close">닫기</button></p>`;
+    html += `<p class="row-sm res-btns"><button class="btn mint" id="explore">🔍 추가 증거 수집하기</button><button class="btn soft" id="seeTrail">🗺️ 이동 기록 확인하기</button>
+      ${inClass ? '<button class="btn gold" id="backClass">🏘️ 마을 개선하기 (수업으로)</button>' : '<button class="btn gold" id="change">🏘️ 마을 개선하기</button>'}
+      <button class="btn primary" id="again">🔁 다시 체험하기</button></p>`;
   }
   openModal(html, m => {
     m.querySelectorAll('#chA .chip').forEach(c => c.onclick = () => { m.querySelector('#changed').value = c.textContent; });
@@ -1594,6 +1687,8 @@ function showResult() {
         });
       } catch (e) { sub.disabled = false; toast(e.message, 'barrier'); }
     };
+    const stb = m.querySelector('#seeTrail');
+    if (stb) stb.onclick = () => { const d = m.querySelector('#trailBox'); d.open = true; d.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
     const again = m.querySelector('#again');
     if (again) again.onclick = () => { closeModal(); startVillage(roleIdx, ctx.picks, { ...ctx }); };
     const ex = m.querySelector('#explore');
@@ -2191,6 +2286,13 @@ function hideTutorial() {
 }
 $('tutSkip').onclick = hideTutorial;
 
+function startProposal() {
+  if (!S.nb) S.nb = loadNb();
+  const roleKey = S.sim?.roleKey || ['sora', 'oksun', 'junho'][S.ctx?.roleIdx ?? S.view?.role ?? 0];
+  openProposal({ S, openModal, closeModal, toast, api, saveNb, roleKey, lastOutcome: S.sim?.outcome || S.lastOutcome || null, onSaved: () => { if (S.sim) renderQuest(); } });
+}
+$('questBox').addEventListener('click', e => { if (e.target.closest('[data-act-prop]')) { e.stopPropagation(); startProposal(); } });
+
 function setQuestOpen(open) {
   $('questBox').classList.toggle('open', open);
   $('questToggle').setAttribute('aria-expanded', open);
@@ -2338,6 +2440,18 @@ function renderTeacher(v) {
     }
     html += '</div></div>';
   }
+  const props = Object.entries(v.proposals || {});
+  if (props.length) {
+    const F = [['problem', '문제'], ['who', '어려운 사람'], ['cause', '요인'], ['evidence', '증거'], ['law', '근거'], ['solution', '해결 방법'], ['actor', '실행 기관'], ['change', '기대 변화']];
+    html += `<div class="t-sec"><h3>📝 모둠별 건강권 제안서 비교 (${props.length})</h3><div class="t-grid">${[...Array(G).keys()].map(g => {
+      const mine = props.filter(([s]) => Math.floor(+s / 3) === g);
+      return `<div class="t-card"><h4>${g + 1}모둠</h4>${mine.map(([s, p]) => `<div class="prop-mini"><b>${ROLE_EMOJI[p.role]} ${esc(ROLES[p.role].name)} 역할</b>
+        ${p.answer?.s1 ? `<p>🙋 “…${esc(p.answer.s1)} 때문 → <b>${esc(p.answer.s2)}</b> 제안 · 근거: ${esc(p.answer.s3)}”</p>` : ''}
+        ${p.answer?.evidence?.length ? `<p class="mini">제출 증거: ${p.answer.evidence.map(esc).join(' · ')}</p>` : ''}
+        <details><summary>제안서 전체</summary>${F.map(([k, t]) => p.proposal?.[k] ? `<div class="mini"><b>${t}</b> ${esc(p.proposal[k])}</div>` : '').join('')}</details>
+        <button class="btn ghost sm" data-print-prop="${s}">🖨️ 인쇄</button></div>`).join('') || '<span class="mini">아직 없음</span>'}</div>`;
+    }).join('')}</div></div>`;
+  }
   if ((v.slogans || []).length) {
     html += `<div class="t-sec"><h3>📣 캠페인 문구 (${v.slogans.length})</h3><div class="t-card">${v.slogans.map(x => `<div>${x.group + 1}모둠 ${ROLE_EMOJI[x.role]}: “${esc(x.text)}”</div>`).join('')}</div></div>`;
   }
@@ -2367,7 +2481,18 @@ function renderTeacher(v) {
     html += `<div class="t-sec"><h3>⑥ 정리·제안 카드 (${cards.length})</h3><table class="cards"><tr><th>건강권이란</th><th>어려운 건강자원</th><th>확인 방법</th><th>개선 제안</th></tr>
       ${cards.map(([, c]) => `<tr><td>${esc(c.define || '')}</td><td>${esc(c.resource)}</td><td>${esc(c.verify)}</td><td>${esc(c.proposal)}</td></tr>`).join('')}</table></div>`;
   }
+  const rq = { photos: 2, laws: 1, cases: 1, proposal: true, ...(v.req || {}) };
+  const num = (id, val, max) => `<select id="${id}">${[...Array(max + 1).keys()].map(n => `<option ${n === val ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+  html = `<div class="t-sec"><h3>⭐ 필수 미션 정하기 <small>(45분 수업에 맞게 조절 · 나머지는 도전 미션)</small></h3><div class="t-card req-set">
+    <label>📸 증거 사진 ${num('rqP', rq.photos, 3)}장</label><label>📜 건강권 근거 ${num('rqL', rq.laws, 6)}개</label><label>⚖️ 침해 사건 ${num('rqC', rq.cases, 3)}개</label>
+    <label><input type="checkbox" id="rqProp" ${rq.proposal ? 'checked' : ''}> 📝 개선 제안서</label><button class="btn soft" id="rqGo">적용</button>
+    <span class="mini">기본값: 사진 2 · 근거 1 · 사건 1 · 제안서 (주민 이야기는 항상 필수)</span></div></div>` + html;
   $('tBody').innerHTML = html;
+  $('rqGo').onclick = () => teacherAct({ action: 'setReq', req: { photos: +$('rqP').value, laws: +$('rqL').value, cases: +$('rqC').value, proposal: $('rqProp').checked } });
+  $('tBody').querySelectorAll('[data-print-prop]').forEach(b => b.onclick = () => {
+    const seat = b.dataset.printProp, p = v.proposals[seat];
+    printProposal(proposalHTML(p.proposal || {}, p.answer, ['sora', 'oksun', 'junho'][p.role], { who: `${Math.floor(seat / 3) + 1}모둠 ${ROLES[p.role].name} 역할` }));
+  });
   $('tBody').querySelectorAll('[data-reclaim]').forEach(b => b.onclick = () => teacherAct({ action: 'toggleReclaim', seat: Number(b.dataset.reclaim) }));
   $('tBody').querySelectorAll('[data-move]').forEach(sel => sel.onchange = () => {
     if (sel.value === '') return;

@@ -420,3 +420,42 @@ body { overscroll-behavior: none; }
 #questBox.open ~ #mmWrap { display: none; }
 #tutorial { z-index: 80; }
 .map-legend { font-size: 13px; gap: 4px 6px; margin: 6px 0 2px; } .map-legend span { padding: 2px 8px; }
+/* 3-2 결과 화면 */
+.tag-ok, .tag-mid, .tag-find { display: inline-block; border-radius: 999px; padding: 3px 12px; font-weight: 900; }
+.tag-ok { background: #e3f7ea; color: #1f7a54; } .tag-mid { background: #fff1d6; color: #9a6400; } .tag-find { background: #e6f0ff; color: #2c5aa0; }
+b.big { font-size: 20px; margin-bottom: 4px; }
+.goal-res { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 6px; }
+.goal-res li { background: #f6f8fb; border-radius: 12px; padding: 10px 14px; font-weight: 800; font-size: 18px; }
+.goal-res li.ok { background: #eafaf2; } .goal-res li.no { background: #fff0ee; } .goal-res li.part { background: #fff7e6; }
+.voice, .think { border-radius: 14px; padding: 10px 14px; margin: 8px 0; }
+.voice { background: #fff8e8; } .think { background: #eef5ff; }
+.voice p, .think p { margin: 4px 0 0; font-size: 18px; line-height: 1.45; }
+.tagrow { display: flex; flex-wrap: wrap; gap: 8px; }
+.btag { background: #fff; border: 2px solid #f0c9c2; border-radius: 12px; padding: 6px 12px; font-weight: 900; display: flex; flex-direction: column; }
+.btag small { font-weight: 600; color: #6b7280; }
+ul.cause { list-style: none; padding: 0; display: grid; gap: 6px; } ul.cause li { background: #f6f8fb; border-radius: 12px; padding: 8px 12px; line-height: 1.45; }
+.res-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.lawcard.full .ltype { display: inline-block; font-size: 12px; font-weight: 800; background: #f1ecff; color: #5a45b0; border-radius: 999px; padding: 1px 8px; margin: 0 6px 0 4px; }
+.lawcard.full .ltext { font-size: 17px; line-height: 1.5; }
+.lawcard.full .lnote { font-size: 13px; color: #6b7280; margin-top: -4px; }
+.lawcard.full details { margin-top: 4px; } .lawcard.full details summary { cursor: pointer; font-weight: 800; color: #2f6fae; }
+.lawcard.full details p { margin: 6px 0; line-height: 1.45; }
+/* 3-3·3-4 주민회의 답변·제안서 */
+.mini-btn { border: 0; background: #ffb020; color: #fff; font-weight: 900; border-radius: 999px; padding: 1px 10px; margin-left: 6px; cursor: pointer; font: inherit; font-size: 13px; }
+#missionList li.good { color: #1f7a54; font-weight: 900; } #missionList li.sub { font-weight: 900; margin-top: 6px; }
+.chief-q { display: flex; gap: 12px; align-items: center; background: #fff6e5; border-radius: 16px; padding: 12px 16px; }
+.chief-q span { font-size: 40px; } .chief-q p { margin: 0; font-size: 19px; font-weight: 800; line-height: 1.45; }
+.ev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.ev-grid .ev { display: flex; flex-direction: column; gap: 2px; border: 2px solid #e3e8ee; border-radius: 12px; padding: 8px 10px; cursor: pointer; font-size: 15px; position: relative; }
+.ev-grid .ev input { position: absolute; right: 8px; top: 8px; width: 20px; height: 20px; }
+.ev-grid .ev.on { border-color: #2fae7a; background: #eafaf2; }
+.sent { background: #f6f8fb; border-radius: 14px; padding: 8px 12px; margin: 8px 0; }
+.sent p { margin: 4px 0; font-weight: 800; font-size: 17px; }
+.chips.sm .chip { font-size: 13px; padding: 4px 10px; }
+textarea.field { width: 100%; resize: vertical; font: inherit; }
+.req-set { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; font-weight: 800; }
+.req-set select { font: inherit; padding: 2px 6px; border-radius: 8px; }
+.prop-mini { border-top: 1px dashed #e3d9c6; padding: 6px 0; } .prop-mini p { margin: 4px 0; }
+.btn.sm { padding: 4px 10px; font-size: 14px; min-height: 0; }
+#questToggle { flex-wrap: nowrap; white-space: nowrap; }
+#questToggle #questProg { font-size: 13px; padding: 2px 8px; }

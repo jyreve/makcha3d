@@ -120,14 +120,14 @@ function view(room, member, teacher) {
   const base = { code: room.code, phase: room.phase, groups: room.groups, count: Object.keys(room.members).length,
     pilotDecision: room.pilotDecision || null, classTally: tally(room.classVotes),
     question: qs.length ? qs[(room.qIdx[room.phase] || 0) % qs.length] : '', qNum: (room.qIdx[room.phase] || 0) % Math.max(1, qs.length) + 1, qTotal: qs.length,
-    photoSig, slogans };
+    photoSig, slogans, req: room.req || null };
   if (teacher) {
     const groupTallies = {};
     for (let g = 0; g < room.groups; g++) groupTallies[g] = tally(room.votes, groupSeats(room, g));
     return { ...base, teacher: true, seats: seatsSummary(room), plans: room.plans, frozen: room.frozen,
       finalPlans: room.finalPlans, replayMap: room.replayMap, results: room.results, cards: room.cards,
       groupTallies, groupReason: room.groupReason, others: positions(room, -1),
-      progress: room.progress, steps: room.steps, groupLaws: room.groupLaws, groupOwners: room.groupOwners,
+      progress: room.progress, steps: room.steps, proposals: room.proposals, groupLaws: room.groupLaws, groupOwners: room.groupOwners,
       photoCounts: Object.fromEntries(Object.entries(AUX.photos).map(([k, l]) => [k, l.map(p => ({ spot: p.spot, tag: p.tag, ok: p.ok }))])),
       feedback: Object.fromEntries([...Array(room.groups).keys()].map(g => [g, feedbackFor(room, g)])) };
   }
@@ -148,7 +148,7 @@ function view(room, member, teacher) {
     replayTargetGroup: target, replayPlan, groupFirstResults: groupFirst, allPlans,
     myFirstResult: room.results.first[member.seat] || null, myReplayResult: room.results.replay[member.seat] || null,
     receivedFeedback: ['final', 'school'].includes(room.phase) ? feedbackFor(room, group) : [],
-    card: room.cards[member.seat] || null,
+    card: room.cards[member.seat] || null, myProposal: room.proposals[member.seat] || null,
     groupLaws: room.groupLaws[group] || [], groupOwners: room.groupOwners[group] || [],
     myProgress: room.progress[member.seat] || null, myPhotoCount: (AUX.photos[member.seat] || []).length,
     stepsDone: !!room.steps[member.seat]?.done, mySlogan: room.slogans[member.seat] || '',
@@ -165,7 +165,7 @@ export function normalizeRoom(r) {
   r.results.first = o(r.results.first); r.results.replay = o(r.results.replay);
   r.cards = o(r.cards); r.votes = o(r.votes); r.classVotes = o(r.classVotes); r.groupReason = o(r.groupReason);
   r.progress = o(r.progress); r.slogans = o(r.slogans); r.steps = o(r.steps); r.qIdx = o(r.qIdx);
-  r.groupLaws = o(r.groupLaws); r.groupOwners = o(r.groupOwners);
+  r.groupLaws = o(r.groupLaws); r.groupOwners = o(r.groupOwners); r.proposals = o(r.proposals); r.req = r.req || null;
   r.pilotDecision = r.pilotDecision || null;
   // 배열이 객체로 돌아오는 경우 정리
   for (const k of ['votes', 'classVotes', 'groupLaws', 'groupOwners']) for (const s of Object.keys(r[k])) r[k][s] = Object.values(r[k][s] || {});
@@ -247,6 +247,11 @@ export function applyAction(room, data, aux) {
         room.replayMap = computeReplayMap(room);
       }
       room.phase = PHASE_IDS[Math.min(idx + 1, PHASE_IDS.length - 1)];
+    }
+    if (data.action === 'setReq') { // 교사: 필수 미션 수량 정하기
+      const n = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Number.isFinite(+v) ? Math.round(+v) : d));
+      const q = data.req || {};
+      room.req = { photos: n(q.photos, 0, 3, 2), laws: n(q.laws, 0, 6, 1), cases: n(q.cases, 0, 3, 1), proposal: q.proposal !== false };
     }
     if (data.action === 'prev') {
       const idx = PHASE_IDS.indexOf(room.phase);
@@ -350,6 +355,18 @@ export function applyAction(room, data, aux) {
       if (room.phase !== 'council') fail('④ 계획 세우기 단계에서 고를 수 있어요.');
       if (Array.isArray(data.laws)) room.groupLaws[group] = [...new Set(data.laws.filter(l => LAW_IDS.includes(l)))].slice(0, 2);
       if (Array.isArray(data.owners)) room.groupOwners[group] = [...new Set(data.owners.filter(o => OWNERS.includes(o)))].slice(0, 2);
+    }
+    if (data.action === 'proposal') {
+      // 주민회의 근거 답변 + 건강권 제안서 (실제 기관으로 보내지 않고 이 수업방에만 저장)
+      const t = (v, n) => sanitizeText(v, n);
+      const pr = data.proposal || {}, an = data.answer || {};
+      const entry = {
+        answer: { evidence: (Array.isArray(an.evidence) ? an.evidence : []).slice(0, 6).map(e => t(e, 80)).filter(Boolean), s1: t(an.s1, 160), s2: t(an.s2, 160), s3: t(an.s3, 160) },
+        proposal: Object.fromEntries(['problem', 'who', 'cause', 'evidence', 'law', 'solution', 'actor', 'change'].map(k => [k, t(pr[k], 240)])),
+        role: member.seat % 3, at: Date.now()
+      };
+      if (!entry.answer.s1 && !entry.proposal.solution) fail('근거 답변이나 해결 방법을 한 가지 이상 적어 주세요.');
+      room.proposals[member.seat] = entry;
     }
     if (data.action === 'steps') {
       room.steps[member.seat] = { done: true, mistakes: Math.min(99, Number(data.mistakes) || 0), at: Date.now() };
