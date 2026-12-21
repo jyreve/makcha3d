@@ -37,6 +37,7 @@
     </div>
     <p id="noServer" class="hint hidden">교실 서버 없이 열려 있어요. 혼자 연습만 할 수 있어요.</p>
     <button id="practiceBtn" class="btn gold big">🎮 혼자 연습하기</button>
+      <button id="openingBtn" class="btn ghost">🎬 오프닝 보기</button>
   </div>
 </section>
 
@@ -112,6 +113,8 @@
   <div id="actions"></div>
   <div id="hallSheet" class="hidden"></div>
   <button id="menuBtn" class="round">☰</button>
+  <button id="tourSkip" class="btn ghost hidden">건너뛰기 ⏭</button>
+  <button id="cmpBtn" class="btn soft hidden">🔄 바뀌기 전과 비교</button>
 </section>
 
 <div id="tutorial" class="hidden" role="dialog" aria-label="조작 방법">
@@ -123,6 +126,15 @@
     </div>
 </div>
 
+<div id="cine" class="hidden" aria-live="polite">
+  <div class="lb top"></div><div class="lb bot"></div>
+  <div id="cineCap"></div>
+  <div id="cineNotice" class="hidden"><div class="paper"><h3>📢 운행 중단 예정 공고</h3><p id="cn1"></p><p id="cn2"></p><small>— 무안 마을버스 운영사</small></div></div>
+  <div id="cineQuote" class="hidden"><div class="qimg"></div><p></p></div>
+  <div id="cineDark" class="hidden"><p></p></div>
+  <div id="cineTitle" class="hidden"><div class="tt1">🔍 건강권 탐정단</div><div class="tt2">막차가 떠나기 전에</div><div class="tt3">⏪ 시간을 되돌려요… 15:50</div></div>
+  <button id="cineSkip" class="btn ghost">건너뛰기 ⏭</button>
+</div>
 <!-- 모달 -->
 <div id="modal" class="hidden"><div id="modalCard"></div></div>
 

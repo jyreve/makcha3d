@@ -5,12 +5,13 @@ import {
 } from './scene3d.js';
 import * as A from './assets.js';
 import { buildCharacter, buildNPC } from './characters.js';
-import { PHASES, POLICIES, POLICY_IDS, ROLES } from './gameData.js';
+import { PHASES, POLICIES, POLICY_IDS, ROLES, NOTICE_BANNER } from './gameData.js';
 import * as R from './rules.js';
 import { groundMap } from './world.js';
 import { paintedScene } from './scenes.js';
 import * as NET from './net.js';
 import { openProposal, proposalHTML, printProposal } from './proposal.js';
+import { sfx, cicada, muted, setMuted } from './sound.js';
 import {
   GAME_TITLE, TAGS, TAG_IDS, LAWS, RESOURCES, VILLAGERS, CASES, CASE_IDS, ROAD_ZONE, photoSpots, PHOTO_GOAL, RES_GOAL,
   OWNERS, STEPS6, PHASE_INFO, RIGHTS, ZONE_QUESTS, ZQ_SENTENCE, FREE_TASKS
@@ -163,7 +164,9 @@ $('policyToggles').addEventListener('click', e => {
   renderPracticeSetup();
 });
 $('practiceBtn').onclick = () => showScreen('practice');
-$('practiceGo').onclick = () => { hideScreens(); startVillage(S.practice.role, S.practice.picks, { kind: 'practice' }); };
+$('practiceGo').onclick = () => { hideScreens(); openingThen(() => startVillage(S.practice.role, S.practice.picks, { kind: 'practice' })); };
+$('cineSkip').onclick = () => endOpening();
+$('openingBtn').onclick = () => playOpening(null);
 $('practiceHall').onclick = () => { hideScreens(); startHall('practice'); };
 document.querySelectorAll('[data-home]').forEach(b => b.onclick = () => showScreen('home'));
 
@@ -293,7 +296,7 @@ function enterPhase(phase, v) {
   if (phase === 'lobby') startHall('lobby');
   else if (phase === 'first') {
     if (v.myFirstResult) { startVillage(v.role, [], { kind: 'retry' }); toast('첫 플레이 기록은 이미 제출했어요. 연습으로 더 걸어 볼 수 있어요.'); }
-    else startVillage(v.role, [], { kind: 'first' });
+    else openingThen(() => startVillage(v.role, [], { kind: 'first' }), !S.openForClass && (S.openForClass = true));
   } else if (phase === 'council') startHall('council');
   else if (phase === 'replay') {
     const plan = v.replayPlan || { choices: [] };
@@ -338,9 +341,12 @@ function clearWorld() {
   S.sim = null; S.me = null; S.bus = null; S.beacon = null; S.hall = null; S.world = null; S.leaveT = -1; S.ended = false;
   S.npcs = []; S.scrolls = []; S.marks = []; S.spots = []; S.car = null; S.snsAt = 0; S.near = null; S.nearSpot = null; S.nearKey = ''; S.mates = null;
   S.zqs = []; S.runId = (S.runId || 0) + 1; S.lastSceneClose = 0;
+  S.emoState = null; S.emoOverride = null; S.emoSprite = null;
   S.seenItems = null; S.visited = null; S._spotPos = null; S._px = null; S.face = null;
   S.guide = null; $('guideBox').classList.add('hidden'); $('guideArrow').classList.add('hidden');
   S.tutOn = false; S.tutPending = false; $('tutorial').classList.add('hidden'); clearTimeout(S.tutTimer);
+  if (S.cine) { S.cine = null; cicada(false); $('cine').classList.add('hidden'); }
+  S.tour = null; S.cmp = null; $('tourSkip').classList.add('hidden'); $('cmpBtn').classList.add('hidden'); $('cmpBtn').classList.remove('on'); $('cmpBtn').innerHTML = '🔄 바뀌기 전과 비교';
   $('bubble').classList.add('hidden');
   $('heatFx').classList.add('hidden');
   if (!$('vn').classList.contains('hidden')) closeScene();
@@ -399,14 +405,189 @@ function startVillage(roleIdx, picks, ctx) {
   S.lastCounts = nbCounts();
   renderQuest(true);
   renderActions();
-  if (['first', 'practice', 'pilot'].includes(ctx.kind)) setTimeout(() => villageIntro(roleIdx, ctx), 500);
+  const afterTour = () => { if (['first', 'practice', 'pilot'].includes(ctx.kind)) setTimeout(() => villageIntro(roleIdx, ctx), 300); };
+  if (S.sim.picks.length) startPolicyTour(afterTour); else afterTour();
+  $('cmpBtn').classList.toggle('hidden', !S.sim.picks.length);
 }
+// ───────── 4-2 감정 변화: 표정·머리 위 이모지·짧은 혼잣말 (플레이를 멈추지 않아요) ─────────
+function feel(id, emo, emoji, text, sound) {
+  const E = S.emoState || (S.emoState = { once: {} });
+  if (E.once[id]) return;
+  E.once[id] = true;
+  S.emoOverride = { emo, until: performance.now() + 5000 };
+  if (S.emoSprite) removeObj(S.emoSprite);
+  const sp = makeEmoteSprite(emoji);
+  sp.position.y = 5.4; S.me.add(sp);
+  S.emoSprite = sp; S.emoSpriteT = 2.6;
+  if (text) showBubble(text);
+  if (sound) sfx(sound);
+  renderHud();
+}
+function updateEmotion(dt) {
+  const sim = S.sim, E = S.emoState || (S.emoState = { once: {} });
+  if (S.emoSprite) { S.emoSpriteT -= dt; S.emoSprite.position.y = 5.4 + Math.sin(performance.now() / 180) * 0.15; if (S.emoSpriteT <= 0) { removeObj(S.emoSprite); S.emoSprite = null; } }
+  if (S.modalOpen || !$('vn').classList.contains('hidden') || sim.freeRoam) return;
+  E.t = (E.t || 0) + dt;
+  const k = sim.roleKey, late = sim.picks.includes('late');
+  if (E.t > 1.2) {
+    if (k === 'sora') feel('start', 'happy', '😊', '상담 받으면 마음이 좀 가벼워지겠지?');
+    if (k === 'oksun') feel('start', 'calm', '☺️', '천천히, 쉬엄쉬엄 가 보자.');
+    if (k === 'junho') feel('start', 'happy', '🙂', '오늘은 꼭 진료 받으러 가자!');
+  }
+  if (k === 'sora') {
+    const sp = sim.stopPlace;
+    if (sim.counsel === 'none' && Math.hypot(sim.x - sp.x, sim.z - sp.z) < 12 && !late) feel('timetable', 'worried', '😟', `막차가 ${R.fmt(sim.busMin)}…? 상담은 16:30에 끝나는데.`, 'worry');
+    if (sim.counseling) feel('counsel', 'worried', '🤔', '버스 시간이 자꾸 신경 쓰여…');
+    if (sim.busState === 'gone' && !sim.boarded) feel('missed', 'sad', '😢', '버스가… 벌써 갔어.', 'sad');
+    if (sim.boarded && sim.counsel === 'done') feel('both', 'happy', '😮‍💨', '휴, 상담도 받고 버스도 탔다!', 'joy');
+  }
+  if (k === 'oksun') {
+    if (sim.heat > 55) feel('hot1', 'worried', '😓', '숨이 차네… 땡볕이 너무 뜨거워.', 'worry');
+    if (sim.heat > 80) feel('hot2', 'sad', '🥵', '어지러워… 어디서 좀 쉬어야 할 텐데.', 'sad');
+    if (sim.heat > 30 && R.isShaded(sim.x, sim.z, sim.picks)) feel('shade', 'calm', '😌', '그늘이다. 살 것 같네.', 'chime');
+    if (sim.done.arrive_cool) feel('cool', 'happy', '😊', '아이고 시원하다. 이제 좀 살겠다.', 'joy');
+  }
+  if (k === 'junho') {
+    const blocked = sim.flags.stairsBlocked || sim.barriers.some(b => /계단/.test(b.place + b.text));
+    if (blocked) { feel('stairs', 'worried', '😳', '계단이네… 휠체어로는 못 내려가.', 'thud'); E.detour = (E.detour || 0) + (sim.moving ? dt : 0); }
+    if (blocked && E.detour > 20 && !sim.done.reach_stop) feel('detour', 'worried', '😟', '다른 길이 있을까…?');
+    if (sim.done.reach_stop) feel('reach', 'happy', '😄', '여기는 갈 수 있어! 정류장 도착!', 'joy');
+  }
+}
+
+// ───────── 4-3 정책 적용 순간 연출 (정책마다 약 3초) ─────────
+const TOUR_TXT = {
+  late: ['🕓 막차가 16:40으로 늦춰졌어요', '정류장 시간표가 바뀌고, 버스를 기다리는 사람이 생겼어요'],
+  stop: ['🚏 계단 없는 새 정류장이 생겼어요', '버스가 주택가 아래 평지에 서요 · 지도와 길 안내도 바뀌어요'],
+  hall: ['🏛️ 마을회관이 무더위쉼터로 열렸어요', '문이 열리고 시원한 실내에서 어르신들이 쉬어요'],
+  shade: ['🌳 햇볕길에 그늘과 벤치가 생겼어요', '그늘 속에서는 더위 부담이 줄어요']
+};
+function startPolicyTour(done) {
+  const spots = S.world?.children[0]?.userData.policySpots || {};
+  const list = S.sim.picks.filter(p => spots[p]);
+  if (!list.length) { done(); return; }
+  S.tour = { list, i: -1, t: 0, done, ring: makeBeacon('#7ee08a') };
+  S.world.add(S.tour.ring);
+  $('tourSkip').classList.remove('hidden');
+  nextTourStop();
+}
+function nextTourStop() {
+  const T = S.tour;
+  T.i++; T.t = 0; T.t0 = performance.now();
+  if (T.i >= T.list.length) { endTour(); return; }
+  const id = T.list[T.i], [x, z] = S.world.children[0].userData.policySpots[id];
+  T.x = x; T.z = z;
+  T.ring.position.set(x, R.heightAt(x, z), z); T.ring.scale.setScalar(0.2);
+  const [a, b] = TOUR_TXT[id];
+  banner(a, b, 'good');
+  sfx('chime');
+}
+function endTour() {
+  const T = S.tour; if (!T) return;
+  removeObj(T.ring); S.tour = null;
+  $('tourSkip').classList.add('hidden');
+  T.done && T.done();
+}
+function updateTour(dt) {
+  const T = S.tour;
+  T.t = (performance.now() - T.t0) / 1000;
+  const k = Math.min(1, T.t / 0.6);
+  T.ring.scale.setScalar(0.2 + k * 1.6); T.ring.rotation.y += dt * 2;
+  followCam({ x: T.x, y: R.heightAt(T.x, T.z), z: T.z }, dt, 26, 16);
+  if (T.t > 3) nextTourStop();
+}
+// 변화 전·후 비교: 같은 판정을 쓰는 마을을 잠시 '바뀌기 전'으로 보여 줘요(시간 멈춤)
+function toggleCompare() {
+  if (!S.sim || !S.sim.picks.length || S.mode !== 'village' || S.tour) return;
+  const w = S.world, cur = w.children[0];
+  if (!S.cmp) {
+    const before = buildVillage([]);
+    before.userData.haze = cur.userData.haze;
+    S.cmp = { after: cur, before };
+    w.remove(cur); w.add(before); w.children.unshift(w.children.pop());
+    $('cmpBtn').innerHTML = '🔄 <b>지금: 바뀌기 전</b> · 눌러서 바뀐 뒤';
+    $('cmpBtn').classList.add('on');
+    banner('👀 바뀌기 전 마을', '비교하는 동안 시간은 멈춰 있어요');
+  } else {
+    w.remove(S.cmp.before); w.children.unshift(S.cmp.after);
+    S.cmp.before.traverse(o => { o.geometry?.dispose?.(); });
+    S.cmp = null;
+    $('cmpBtn').innerHTML = '🔄 바뀌기 전과 비교';
+    $('cmpBtn').classList.remove('on');
+    banner('✨ 바뀐 뒤 마을', S.sim.picks.map(p => POLICIES[p].short).join(' · '));
+  }
+}
+// ───────── 4-1 오프닝 시네마틱 (약 25초 · 건너뛰기/다시 보기) ─────────
+function playOpening(done) {
+  clearWorld(); closeModal();
+  hideScreens(); $('hud').classList.add('hidden');
+  S.mode = 'cine';
+  const world = new THREE.Group();
+  world.add(buildVillage([]));
+  const bus = buildBus(); world.add(bus);
+  const sora = makeAvatar(0, null, null, 2.1); world.add(sora);
+  stage.setContent(world); S.world = world;
+  world.userData.haze = world.children[0].userData.haze;
+  S.cine = { t: 0, t0: performance.now(), bus, sora, done, shown: {} };
+  S.cam.yaw = 0.6; S.cam.dist = 110; S.cam.height = 70; S.cam.x = 0; S.cam.z = 0; S.cam.y = 0;
+  const C = $('cine'); C.className = ''; ['cineNotice', 'cineQuote', 'cineDark', 'cineTitle'].forEach(id => $(id).classList.add('hidden'));
+  $('cineCap').textContent = '';
+  cicada(true);
+}
+function endOpening() {
+  const c = S.cine; if (!c) return;
+  S.cine = null; cicada(false);
+  try { localStorage.setItem('makcha_open_seen', '1'); } catch {}
+  $('cine').classList.add('hidden');
+  if (c.done) c.done(); else goHome();
+}
+function cap(text) { const el = $('cineCap'); if (el.textContent !== text) { el.textContent = text; el.classList.remove('in'); void el.offsetWidth; el.classList.add('in'); } }
+function updateCine(dt) {
+  const c = S.cine; if (!c) return;
+  c.t = (performance.now() - c.t0) / 1000; const t = c.t; // 느린 컴퓨터에서도 실제 시간 기준
+  const once = (k, fn) => { if (!c.shown[k]) { c.shown[k] = true; fn(); } };
+  const lerp = (a, b, k) => a + (b - a) * Math.max(0, Math.min(1, k));
+  const stop = R.PLACES.stop;
+  // 버스: 서쪽에서 와서 12.5초에 정류장, 14.6초에 출발해 동쪽으로
+  let bx; if (t < 12.5) bx = lerp(-70, 0, (t - 9) / 3.5); else if (t < 14.6) bx = 0; else bx = (t - 14.6) * 9;
+  c.bus.visible = t > 9 && bx < 7.5 + 40;
+  if (bx <= 7.5) { c.bus.position.set(bx, 0, 4.5); c.bus.rotation.y = 0; }
+  else { c.bus.position.set(7.5, 0, 4.5 + (bx - 7.5)); c.bus.rotation.y = -Math.PI / 2; }
+  // 소라: 11초부터 학교 쪽에서 정류장으로 뛰어와 15.6초에 멈춰 섬
+  const sx = lerp(-34, -6, (t - 11) / 4.6);
+  c.sora.visible = t > 10.5;
+  c.sora.position.set(sx, R.heightAt(sx, 1.2), 1.2); c.sora.rotation.y = Math.PI / 2;
+  animateAvatar(c.sora, t > 11 && t < 15.6, dt);
+  // 카메라
+  if (t < 3.5) { S.cam.yaw += dt * 0.12; followCam({ x: 0, y: 0, z: 0 }, dt, lerp(120, 90, t / 3.5), lerp(70, 55, t / 3.5)); }
+  else if (t < 11) followCam({ x: stop.x - 2, y: 0, z: stop.z }, dt * 0.6, 26, 9);
+  else if (t < 17) { S.cam.yaw += (0.15 - S.cam.yaw) * Math.min(1, dt * 2); followCam({ x: lerp(-24, -3, (t - 11) / 5), y: 0, z: 2 }, dt, 30, 11); }
+  else followCam({ x: 4, y: 0, z: 12 }, dt * 0.5, 34, 12);
+  // 화면 글자
+  if (t < 3.5) cap('☀️ 폭염경보 35°C · 금요일 오후, 무안의 한 시골 마을');
+  else if (t < 7) cap('아무도 없는 마을버스 정류장');
+  else if (t < 11) { cap(''); once('notice', () => { const [a, b] = NOTICE_BANNER.body.split('. '); $('cn1').textContent = a + '.'; $('cn2').textContent = b; $('cineNotice').classList.remove('hidden'); sfx('thud'); }); }
+  else if (t < 17) { once('nhide', () => $('cineNotice').classList.add('hidden')); cap(t < 14.6 ? '' : '앗, 버스가…!'); if (t > 14.6) once('bus', () => sfx('bus')); }
+  else if (t < 19.5) { cap(''); once('quote', () => { const q = $('cineQuote'); q.querySelector('.qimg').innerHTML = portrait(0, 'sad'); q.querySelector('p').textContent = NOTICE_BANNER.quote.replace(/ — 소라$/, ''); q.classList.remove('hidden'); sfx('sad'); }); }
+  else if (t < 20.3) { once('dark', () => { $('cineQuote').classList.add('hidden'); $('cineDark').querySelector('p').innerHTML = ''; $('cineDark').classList.remove('hidden'); cicada(false); }); }
+  else if (t < 22.8) once('q2', () => { $('cineDark').querySelector('p').innerHTML = '정말 이 마을에는<br>버스가 필요한 사람이 없었던 걸까요?'; });
+  else if (t < 25.5) once('title', () => { $('cineDark').classList.add('hidden'); $('cineTitle').classList.remove('hidden'); $('cine').classList.add('rewind'); sfx('rewind'); });
+  else endOpening();
+  tickWorld(dt);
+}
+function openingThen(go, force) {
+  let seen = false; try { seen = localStorage.getItem('makcha_open_seen') === '1'; } catch {}
+  if (seen && !force) go(); else playOpening(go);
+}
+
 function villageIntro(roleIdx, ctx) {
   if (!S.sim || S.modalOpen) { setTimeout(() => banner('🔍 퀘스트 시작!', ROLES[roleIdx].goal), 300); return; }
   const r = ROLES[roleIdx];
-  const bg = roleIdx === 0 ? 'counsel' : roleIdx === 1 ? 'home' : 'home';
+  // 대사와 배경 맞추기: 정류장 공고 이야기는 정류장 배경, 주민 이야기는 출발 장소 배경
+  const bg = roleIdx === 0 ? 'stop' : 'home';
+  const late = S.sim.picks.includes('late');
   const lines = [
-    { who: 'narr', text: '🔥 폭염경보 35°C의 금요일 오후. 정류장 앞에는 "16:20 버스 탑승 기록 0명, 운행 중단 예정" 공고가 붙었어요.' },
+    { who: 'narr', text: late ? '🔥 폭염경보 35°C의 금요일 오후. 정류장 공고가 바뀌었어요: 막차 16:20 → 16:40.' : '🔥 폭염경보 35°C의 금요일 오후. 정류장 앞에는 "지난달 오후 4시 20분 버스 탑승 기록 0명. 다음 주부터 운행 중단 예정." 공고가 붙었어요.' },
     { who: 'left', text: r.story },
     { who: 'narr', text: `🎯 목표: ${r.goal}` },
     { who: 'narr', text: '🔍 탐정 미션: 📸 장벽 증거 사진 · 📜 법전 페이지 · 📒 건강자원 도감 · ⚖️ 침해 사례 사건을 모아요!' }
@@ -435,12 +616,14 @@ function moveVector() {
 function updateVillage(dt) {
   const sim = S.sim;
   if (S.tutPending && performance.now() > S.tutAt && performance.now() - (S.lastSceneClose || 0) > 700 && $('vn').classList.contains('hidden') && !S.modalOpen) showTutorial();
-  const paused = S.modalOpen || S.leaveT >= 0 || S.tutOn;
+  if (S.tour) { updateTour(dt); tickWorld(dt); S.hudT -= dt; if (S.hudT <= 0) { S.hudT = 0.3; renderHud(); } drawMinimap(); return; }
+  const paused = S.modalOpen || S.leaveT >= 0 || S.tutOn || !!S.cmp;
   if (!paused && (!sim.outcome || sim.freeRoam)) sim.step(dt, moveVector());
   // 이벤트
   for (const e of sim.events.splice(0)) handleSimEvent(e);
   updateMissions(dt);
   updateMates(dt);
+  updateEmotion(dt);
   tickWorld(dt);
   S.zoneT -= dt;
   if (S.zoneT <= 0) {
@@ -616,11 +799,11 @@ function handleSimEvent(e) {
   else if (e.type === 'barrier') { toast(`🚧 어려움 발견 · ${e.place}: ${e.text}`, 'barrier'); renderQuest(); }
   else if (e.type === 'info') toast(e.text);
   else if (e.type === 'counsel') openCounsel();
-  else if (e.type === 'busArrive') toast('🚌 막차가 정류장에 도착했어요! 1분 뒤 떠나요.', 'good');
+  else if (e.type === 'busArrive') { toast('🚌 막차가 정류장에 도착했어요! 1분 뒤 떠나요.', 'good'); sfx('bus'); }
   else if (e.type === 'busGone') toast('🚌 막차가 떠났어요…', 'barrier');
   else if (e.type === 'end') {
     renderQuest();
-    if (S.sim.boarded) { S.leaveT = 0; toast('🚌 버스에 탔어요!', 'good'); }
+    if (S.sim.boarded) { S.leaveT = 0; toast('🚌 버스에 탔어요!', 'good'); sfx('joy'); }
     else {
       // 막차를 놓치거나 기록이 끝나도 계속 걸으며 미션을 할 수 있게
       S.sim.freeRoam = true;
@@ -658,7 +841,7 @@ function renderHud() {
   else if (sim.busState === 'gone') { bi.textContent = `막차 ${R.fmt(sim.busMin)} · 떠났어요`; bi.className = 'urgent'; }
   else if (sim.busState === 'atStop') { bi.textContent = `🚌 막차가 ${sim.stopPlace.name}에 있어요!`; bi.className = 'urgent'; }
   else { bi.textContent = `막차 ${R.fmt(sim.busMin)} (${sim.stopPlace.name}) · ${Math.max(0, Math.ceil(left))}분 남음`; bi.className = left < 6 ? 'urgent' : ''; }
-  const emo = R.emotionOf(sim.mood);
+  const emo = S.emoOverride && performance.now() < S.emoOverride.until ? S.emoOverride.emo : R.emotionOf(sim.mood);
   const em = R.EMOTIONS[emo];
   $('ccEmotion').textContent = `${em.emoji} ${em.label}`;
   $('moodBar').style.width = `${sim.mood}%`;
@@ -1351,6 +1534,7 @@ function canInterrupt() {
 // 📱 띠링! — 바로 사건을 열지 않고 확인할지 물어봐요
 function phonePing() {
   const sim = S.sim;
+  sfx('ping');
   const who = sim.roleKey === 'sora' ? (sim.counsel === 'waiting' ? '상담을 기다리던 소라' : '소라') : ROLES[sim.roleIndex].name;
   const from = sim.roleKey === 'oksun' ? '손주가' : '친구가';
   playScene({
@@ -2285,6 +2469,8 @@ function hideTutorial() {
   S.tutOn = false;
 }
 $('tutSkip').onclick = hideTutorial;
+$('tourSkip').onclick = () => { if (S.tour) { S.tour.i = S.tour.list.length; endTour(); } };
+$('cmpBtn').onclick = toggleCompare;
 
 function startProposal() {
   if (!S.nb) S.nb = loadNb();
@@ -2317,6 +2503,8 @@ $('menuBtn').onclick = () => {
     <p class="hint">조작: 조이스틱 또는 방향키(WASD)로 이동 · 빈 화면을 끌면 시점 회전 · E/Space 큰 버튼 · M 지도 · N 노트 · G 길 안내 · ESC 닫기</p>
     <div class="ctrl-pick"><b>🎮 조작 방식</b>${[['auto', '자동'], ['keys', '키보드·마우스'], ['touch', '터치(조이스틱)']].map(([k, t]) => `<button class="chip ${ctrlMode() === k ? 'on' : ''}" data-ctrl="${k}">${t}</button>`).join('')}</div>
     ${S.mode === 'village' ? '<button class="choice" id="mTut">🎮 조작 방법 다시 보기</button>' : ''}
+    <button class="choice" id="mOpen">🎬 오프닝 다시 보기</button>
+    <button class="choice" id="mMute">${muted() ? '🔇 효과음 켜기' : '🔊 효과음 끄기'}</button>
     ${inClass ? `<p>방 코드 <b>${esc(S.net.code)}</b> · ${S.view.group + 1}모둠 ${esc(ROLES[S.view.role].name)}</p>` : ''}
     ${S.mode === 'village' && S.ctx?.kind !== 'first' && S.ctx?.kind !== 'replay' ? '<button class="choice" id="mRe">처음부터 다시 걷기</button>' : ''}
     ${inClass && S.mode === 'village' && ['pilot', 'retry'].includes(S.ctx?.kind) ? '<button class="choice" id="mBack">수업 화면으로 돌아가기</button>' : ''}
@@ -2329,6 +2517,8 @@ $('menuBtn').onclick = () => {
       m.querySelectorAll('[data-ctrl]').forEach(x => x.classList.toggle('on', x === b));
       if (S.mode === 'village') $('joy').classList.toggle('hidden', !useJoystick());
     });
+    m.querySelector('#mMute').onclick = () => { setMuted(!muted()); closeModal(); toast(muted() ? '🔇 효과음을 껐어요' : '🔊 효과음을 켰어요'); };
+    m.querySelector('#mOpen').onclick = () => { closeModal(); playOpening(null); };
     const tu = m.querySelector('#mTut');
     if (tu) tu.onclick = () => { closeModal(); showTutorial(true); };
     const re = m.querySelector('#mRe');
@@ -2565,6 +2755,7 @@ function frame(now) {
   try {
     if (S.mode === 'village' && S.sim) updateVillage(dt);
     else if (S.mode === 'hall' && S.hall) updateHall(dt);
+    else if (S.mode === 'cine') updateCine(dt);
     else if (S.mode === 'backdrop') { S.cam.yaw += dt * 0.05; followCam({ x: 0, y: 0, z: 0 }, dt, 95, 60); }
   } catch (err) { console.error(err); }
   CAM.yaw = S.cam.yaw;

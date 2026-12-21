@@ -539,15 +539,54 @@ export function buildVillage(picks = []) {
   const busStr = R.fmt(R.busMinutes(picks));
   if (has('stop')) {
     g.add(busStop(R.PLACES.newstop, { title: '🚏 새 정류장', sub: `막차 ${busStr}`, highlight: true }));
-    const old = makeLabel('⚠️ 정류장이 옮겨졌어요\n→ 주택가 아래 새 정류장', { size: 34, scale: 0.021, bg: 'rgba(255,240,210,0.96)', border: '#e0a426' });
+    const old = makeLabel('⚠️ 정류장이 옮겨졌어요\n주택가 아래 새 정류장으로', { size: 34, scale: 0.021, bg: 'rgba(255,240,210,0.96)', border: '#e0a426' });
     old.position.set(0, 4.5, 1); g.add(old);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 3, 8), makeMat(0x8b8f96));
     pole.position.set(0, 1.5, 1); g.add(pole);
   } else {
     g.add(busStop(R.PLACES.stop, { title: '🚏 마을 정류장', sub: `막차 ${busStr}` }));
   }
+  // ── 정책에 따라 달라지는 주민 모습 (판정과 같은 picks 사용) ──
+  const vill = (x, z, ry, o) => {
+    const p = buildNPC({ id: 'v', name: o.name || '주민', cloth: o.cloth ?? 0x9ec5e8, acc: o.acc ?? 0x5a6a7a, elder: !!o.elder });
+    p.scale.setScalar(2.0); p.position.set(x, R.heightAt(x, z) + (o.sit ? -0.55 : 0), z); p.rotation.y = ry;
+    p.userData.vill = true;
+    g.add(addShadow(p)); return p;
+  };
+  const spots = {};
+  const stopP = has('stop') ? R.PLACES.newstop : R.PLACES.stop;
+  if (has('late')) {
+    // 늦춘 막차를 기다리는 주민·학생 (시간표가 맞으니 이용하는 사람이 생겨요)
+    vill(stopP.x - 2.5, stopP.z + 1.8, Math.PI, { name: '하교생', cloth: 0x3b4f8a, acc: 0x2b3555 });
+    vill(stopP.x + 2.2, stopP.z + 2.0, Math.PI, { name: '할아버지', cloth: 0x9a9a9a, acc: 0x555555, elder: true });
+    const tt = makeLabel('🕓 막차 시간표가 바뀌었어요\n16:20에서 16:40으로', { size: 32, scale: 0.019, bg: 'rgba(255,246,220,0.97)', border: '#e07a5f' });
+    tt.position.set(stopP.x + 4.5, R.heightAt(stopP.x, stopP.z) + 3.4, stopP.z + 1.2); g.add(tt);
+    spots.late = [stopP.x, stopP.z];
+  }
+  if (has('stop')) spots.stop = [R.PLACES.newstop.x, R.PLACES.newstop.z];
+  if (has('hall')) {
+    // 시원한 실내 빛 + 쉬러 온 어르신들
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 3.6), new THREE.MeshBasicMaterial({ color: 0x9fe3ff, transparent: true, opacity: 0.55, depthWrite: false }));
+    glow.position.set(54, P.h + 2.1, -14.4); g.add(glow);
+    vill(51.5, -11.5, 0.3, { name: '어르신', cloth: 0xc9a6e0, acc: 0x6b5a7a, elder: true });
+    vill(57, -11.8, -0.4, { name: '어르신', cloth: 0xe8b4a0, acc: 0x5a4a3a, elder: true });
+    const ac = makeLabel('❄️ 시원해요 · 물 드세요', { size: 30, scale: 0.017, bg: 'rgba(225,248,255,0.97)', border: '#4aa3d8' });
+    ac.position.set(54, P.h + 4.2, -11.6); g.add(ac);
+    spots.hall = [54, -12];
+  }
+  if (has('shade')) {
+    // 벤치에서 쉬어 가는 주민
+    const [bx, bz] = R.SHADE_BENCHES[0];
+    vill(bx - 0.6, bz + 0.2, Math.PI, { name: '주민', cloth: 0xf2c46b, acc: 0x6a5a3a, elder: true, sit: true });
+    const [cx, cz] = R.SHADE_BENCHES[1];
+    vill(cx + 0.4, cz + 0.2, Math.PI, { name: '주민', cloth: 0x8fd18a, acc: 0x4a6a4a, sit: true });
+    spots.shade = [28, 30];
+  }
+  g.userData.policySpots = spots;
   // 공고문
-  const notice = makeLabel('📢 운행 중단 예정 공고\n16:20 버스 탑승 기록 0명', { size: 32, scale: 0.02, bg: 'rgba(255,255,255,0.96)', border: '#c0392b' });
+  const notice = has('late')
+    ? makeLabel('📢 막차 시간 변경 안내\n16:20에서 16:40으로 (운행 계속)', { size: 32, scale: 0.02, bg: 'rgba(240,255,240,0.96)', border: '#2e8a55' })
+    : makeLabel('📢 운행 중단 예정 공고\n16:20 버스 탑승 기록 0명', { size: 32, scale: 0.02, bg: 'rgba(255,255,255,0.96)', border: '#c0392b' });
   notice.position.set(-5, 3.6, 0.5); g.add(notice);
 
   // 나무
