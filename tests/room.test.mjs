@@ -51,5 +51,23 @@ const tv2 = L.applyAction(room, { action: 'timer', minutes: 5 }, { keyHash: 'TEA
 ok(tv2.timer && tv2.timer.endAt > Date.now() + 4 * 60000, '토의 타이머 설정');
 L.applyAction(room, { action: 'timer', minutes: 0 }, { keyHash: 'TEACH' });
 ok(room.timer === null, '토의 타이머 끄기');
+// 공지·일시정지·초기화
+L.applyAction(room, { action: 'announce', text: '5분 남았어요!' }, { keyHash: 'TEACH' });
+ok(L.roomView(room, 'h1', {}).announce?.text === '5분 남았어요!', '전체 공지 전달');
+L.applyAction(room, { action: 'pause', on: true }, { keyHash: 'TEACH' });
+ok(L.roomView(room, 'h2', {}).paused === true, '일시정지 전달');
+threw = false; try { L.applyAction(room, { action: 'pause', on: false }, { keyHash: 'h1' }); } catch { threw = true; }
+ok(room.paused === true, '학생은 일시정지 해제 불가');
+L.applyAction(room, { action: 'phaseTimes', times: { lobby: 5, first: 99, council: 'x' } }, { keyHash: 'TEACH' });
+ok(room.phaseMin.lobby === 5 && room.phaseMin.first === 40 && !('council' in room.phaseMin), '단계 시간 범위 제한');
+threw = false; try { L.applyAction(room, { action: 'resetRoom', confirm: 'WRONG' }, { keyHash: 'TEACH' }); } catch { threw = true; }
+ok(threw && Object.keys(room.members).length === 2, '방 코드 확인 없으면 초기화 안 됨');
+const before2 = JSON.stringify(other);
+L.applyAction(room, { action: 'resetRoom', confirm: 'T1' }, { keyHash: 'TEACH' });
+ok(Object.keys(room.members).length === 0 && Object.keys(room.proposals).length === 0 && room.phase === 'lobby', '초기화: 학생·기록 비움');
+ok(room.code === 'T1' && room.keyHash === 'TEACH' && room.groups === 2 && room.phaseMin.lobby === 5, '초기화: 방 코드·교사 키·설정 유지');
+ok(JSON.stringify(other) === before2, '초기화: 다른 수업방 영향 없음');
+threw = false; try { L.applyAction(room, { action: 'resetRoom', confirm: 'T1' }, { keyHash: 'h1' }); } catch { threw = true; }
+ok(threw, '학생은 초기화 불가');
 console.log(`통과 ${pass} · 실패 ${failN}`);
 process.exit(failN ? 1 : 0);

@@ -530,3 +530,8 @@ table.mstats { width: 100%; border-collapse: collapse; font-size: 16px; } table.
 /* 오프닝 몽타주 */
 #cineDark .mont { display: flex; gap: 10px; justify-content: center; margin-bottom: 18px; } #cineDark .mont img { width: min(26vw, 300px); border-radius: 14px; opacity: .9; animation: fadeIn 1s; }
 #cineTitle { background-size: cover; background-position: center; }
+#pauseOv { position: fixed; inset: 0; z-index: 85; background: rgba(20,24,30,.6); display: flex; align-items: center; justify-content: center; }
+#pauseOv > div { background: #fff; border-radius: 22px; padding: 26px 34px; text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+#pauseOv b { font-size: 28px; } #pauseOv p { font-size: 18px; margin: 8px 0 0; }
+#netBar { position: fixed; left: 50%; top: 8px; transform: translateX(-50%); z-index: 90; background: #c0392b; color: #fff; border-radius: 999px; padding: 6px 16px; font-weight: 800; }
+.ptm { width: 52px; font: inherit; padding: 2px 4px; border-radius: 8px; border: 1px solid #ddd; }

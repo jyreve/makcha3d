@@ -19,7 +19,7 @@ const TYPES = {
   '.webp': 'image/webp', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml'
 };
 const CODE_FILES = ['world.js', 'scenes.js', 'net.js', 'roomLogic.js', 'firebase-config.js', 'index.html', 'style.css', 'main.js', 'scene3d.js', 'rules.js',
-  'characters.js', 'gameData.js', 'content.js', 'assets.js', 'proposal.js', 'sound.js', 'vendor/three.module.min.js'];
+  'characters.js', 'gameData.js', 'content.js', 'assets.js', 'proposal.js', 'sound.js', 'ending.js', 'vendor/three.module.min.js'];
 
 function lanAddresses() {
   const out = [];

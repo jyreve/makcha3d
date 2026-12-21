@@ -150,6 +150,9 @@ export async function fbApi(data) {
   }
 
   const v = await mutate(code, s, data, { keyHash });
+  if (act === 'resetRoom') { // 이 수업방의 사진·위치·접속 기록만 지워요(다른 방은 그대로)
+    for (const sub of ['photos', 'photoMeta', 'pos', 'seen']) await F.set(P(code, sub), null);
+  }
   if (act === 'moveSeat') {
     // 사진·위치도 함께 옮겨요
     const from = Number(data.from), to = Number(data.to);

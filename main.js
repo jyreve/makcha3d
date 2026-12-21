@@ -40,13 +40,38 @@ const S = {
 
 // ───────── 서버·그림 확인 ─────────
 async function api(payload) {
-  if (NET.ONLINE) return NET.fbApi(payload);
-  const res = await fetch('api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
   let data = {};
-  try { data = await res.json(); } catch { /* ignore */ }
-  if (!res.ok) { const e = new Error(data.error || '요청 실패'); Object.assign(e, data); throw e; }
+  try {
+    if (NET.ONLINE) data = await NET.fbApi(payload);
+    else {
+      const res = await fetch('api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      try { data = await res.json(); } catch { /* ignore */ }
+      if (!res.ok) { const e = new Error(data.error || '요청 실패'); Object.assign(e, data); throw e; }
+    }
+  } catch (e) {
+    // 8단계: 네트워크가 잠깐 끊겨도 진행 기록(탐정 노트)은 이 기기에 남아 있어요
+    if (!e.error && /fetch|network|Failed|offline/i.test(String(e.message))) { netBad(); e.message = '연결이 잠깐 끊겼어요. 자동으로 다시 연결할게요. (진행 기록은 이 기기에 저장돼 있어요)'; }
+    throw e;
+  }
+  netOk();
+  if (data && data.phase && S.net && !S.net.teacher) onClassMeta(data);
   return data;
 }
+// ───────── 7단계: 공지·일시정지 받기 ─────────
+function onClassMeta(v) {
+  if (v.announce && v.announce.id !== S.lastAnnId) {
+    const first = S.lastAnnId === undefined && Date.now() - v.announce.id > 120000; // 오래된 공지는 다시 띄우지 않음
+    S.lastAnnId = v.announce.id;
+    if (!first) { banner('📢 선생님 공지', v.announce.text); toast('📢 ' + v.announce.text, 'good'); sfx('ping'); }
+  }
+  if (S.lastAnnId === undefined) S.lastAnnId = null;
+  const ov = document.getElementById('pauseOv');
+  if (ov) ov.classList.toggle('hidden', !v.paused);
+  S.classPaused = !!v.paused;
+}
+let netWasBad = false;
+function netBad() { if (!netWasBad) { netWasBad = true; const b = document.getElementById('netBar'); if (b) b.classList.remove('hidden'); } }
+function netOk() { if (netWasBad) { netWasBad = false; const b = document.getElementById('netBar'); if (b) b.classList.add('hidden'); toast('✅ 다시 연결됐어요', 'good'); } }
 const EXPECTED_ASSETS = ['sky.png', 'title.png', ...R.ROLE_KEYS.flatMap(k => ['happy', 'calm', 'worried', 'sad'].map(e => `portraits/${k}_${e}.png`))];
 function probe(name) {
   return new Promise(res => { const i = new Image(); i.onload = () => res(true); i.onerror = () => res(false); i.src = 'assets/' + name; });
@@ -621,7 +646,7 @@ function updateVillage(dt) {
   const sim = S.sim;
   if (S.tutPending && performance.now() > S.tutAt && performance.now() - (S.lastSceneClose || 0) > 700 && $('vn').classList.contains('hidden') && !S.modalOpen) showTutorial();
   if (S.tour) { updateTour(dt); tickWorld(dt); S.hudT -= dt; if (S.hudT <= 0) { S.hudT = 0.3; renderHud(); } drawMinimap(); return; }
-  const paused = S.modalOpen || S.leaveT >= 0 || S.tutOn || !!S.cmp;
+  const paused = S.modalOpen || S.leaveT >= 0 || S.tutOn || !!S.cmp || (S.classPaused && S.net && !S.net.teacher);
   if (!paused && (!sim.outcome || sim.freeRoam)) sim.step(dt, moveVector());
   // 이벤트
   for (const e of sim.events.splice(0)) handleSimEvent(e);
@@ -2661,7 +2686,7 @@ function renderTeacher(v) {
   S.view = v;
   if (document.activeElement && $('teacher').contains(document.activeElement) && document.activeElement.matches('input,select,textarea')) return;
   const idx = PHASES.findIndex(p => p.id === v.phase);
-  $('tPhases').innerHTML = PHASES.map((p, i) => `<span class="tp ${i === idx ? 'on' : i < idx ? 'past' : ''}">${PHASE_INFO[p.id].time} ${esc(PHASE_INFO[p.id].label)}</span>`).join('');
+  $('tPhases').innerHTML = PHASES.map((p, i) => `<span class="tp ${i === idx ? 'on' : i < idx ? 'past' : ''}">${v.phaseMin?.[p.id] ? v.phaseMin[p.id] + '분' : PHASE_INFO[p.id].time} ${esc(PHASE_INFO[p.id].label)}</span>`).join('');
   $('tCue').innerHTML = `<b>${esc(PHASE_INFO[v.phase].label)}</b> — ${esc(PHASE_INFO[v.phase].teacher)}`
     + (v.question ? `<div class="tq">💬 회의장 화면 질문 (${v.qNum}/${v.qTotal}): <b>${esc(v.question)}</b> <button class="btn ghost" data-q="-1">◀</button> <button class="btn soft" data-q="1">다음 질문 ▶</button></div>` : '');
   $('tCue').querySelectorAll('[data-q]').forEach(b => b.onclick = () => teacherAct({ action: 'question', delta: Number(b.dataset.q) }));
@@ -2672,7 +2697,9 @@ function renderTeacher(v) {
     html += `<div class="t-card"><h4 style="color:${GROUP_COLORS[g % GROUP_COLORS.length]}">${g + 1}모둠</h4>`;
     for (let r = 0; r < 3; r++) {
       const s = seats[g * 3 + r];
-      const flags = [s.firstDone && '첫판✓', s.voted && '투표✓', s.replayDone && '재플레이✓', s.classVoted && '학급투표✓', s.cardDone && '카드✓'].filter(Boolean).join(' ');
+      const pg = v.progress?.[s.seat], fr = v.results?.first?.[s.seat], rq = { photos: 2, laws: 1, cases: 1, proposal: true, ...(v.req || {}) };
+      const reqList = [!!(pg?.story || fr), rq.photos ? Object.keys(pg?.tags || {}).length >= rq.photos : null, rq.laws ? Object.keys(pg?.laws || {}).length >= rq.laws : null, rq.cases ? Object.keys(pg?.cases || {}).length >= rq.cases : null, rq.proposal ? !!v.proposals?.[s.seat] : null].filter(x => x !== null);
+      const flags = [`⭐${reqList.filter(Boolean).length}/${reqList.length}`, fr && `🚧${(fr.barriers || []).length}`, s.firstDone && '첫판✓', s.voted && '투표✓', s.replayDone && '재플레이✓', s.classVoted && '학급투표✓', v.proposals?.[s.seat] && '📝', s.cardDone && '카드✓'].filter(Boolean).join(' ');
       html += `<div class="seat"><span><i class="dot ${s.online ? 'on' : ''}"></i>${ROLE_EMOJI[r]} ${esc(ROLES[r].name)}</span><span class="mini">${s.joined ? flags || '입장' : '빈자리'}
         ${s.joined && !s.online ? `<button class="btn ghost" style="padding:2px 6px;font-size:11px" data-reclaim="${s.seat}">${s.reclaimOpen ? '재입장 허용됨' : '재입장'}</button>` : ''}
         ${s.joined ? `<select class="mv" data-move="${s.seat}"><option value="">옮기기</option>${seats.filter(o => o.seat !== s.seat).map(o => `<option value="${o.seat}">→ ${o.group + 1}모둠 ${esc(ROLES[o.role].name)}${o.joined ? ' (서로 바꾸기)' : ''}</option>`).join('')}</select>` : ''}</span></div>`;
@@ -2713,6 +2740,8 @@ function renderTeacher(v) {
       html += `<div class="t-card"><h4>${g + 1}모둠 ${plan ? '→ ' + plan.choices.map(c => esc(POLICIES[c].short)).join(' + ') : ''}</h4>
         ${POLICY_IDS.map(p => `<div class="mini">${esc(POLICIES[p].short)} ${t[p] || 0}표</div><div class="bar" style="--c:${POLICIES[p].badgeColor};width:${(t[p] || 0) / max * 100}%"></div>`).join('')}
         <div class="mini">근거: ${esc(plan?.reason || v.groupReason?.[g] || '—')}</div>
+        ${plan ? (() => { const E = computeEnding(plan.choices); return `<div class="mini">💰 사용 예산 <b>${planCost(plan.choices)}</b>/${BUDGET}코인 · 🏁 예상 엔딩: <b>${esc(E.title)}</b></div>
+          <div class="mini">🔄 전→후: ${E.rows.map(r => `${ROLE_EMOJI[r.role]} ${r.before.map(x => x.ok ? '✅' : '❌').join('')}→${r.after.map(x => x.ok ? '✅' : '❌').join('')}`).join(' · ')}</div>`; })() : ''}
         <div class="mini">📜 법: ${esc(((plan?.laws?.length ? plan.laws : v.groupLaws?.[g]) || []).map(id => LAWS.find(l => l.id === id)?.src).join(', ') || '—')}</div>
         <div class="mini">🏛️ 책임: ${esc(((plan?.owners?.length ? plan.owners : v.groupOwners?.[g]) || []).join(', ') || '—')}</div>
         ${v.phase === 'council' ? `<details><summary class="mini">교사 대리 입력</summary>
@@ -2772,11 +2801,30 @@ function renderTeacher(v) {
     ${[2, 3, 5, 7, 10].map(n => `<button class="btn soft sm" data-timer="${n}">${n}분</button>`).join('')}<button class="btn ghost sm" data-timer="0">끄기</button>
     <span id="tTimer">${timerHtml(v) || '<span class="mini">타이머 꺼짐</span>'}</span></div>
     ${v.phase === 'council' ? `<div class="t-card steps9">${steps9.map((t, i) => `<span>${i + 1}. ${t}</span>`).join('')}</div>` : ''}</div>`;
-  html = tmr + `<div class="t-sec"><h3>⭐ 필수 미션 정하기 <small>(45분 수업에 맞게 조절 · 나머지는 도전 미션)</small></h3><div class="t-card req-set">
+  const pm = { ...Object.fromEntries(PHASES.map(p => [p.id, parseInt(PHASE_INFO[p.id].time)])), ...(v.phaseMin || {}) };
+  const ops = `<div class="t-sec"><h3>🎛️ 수업 운영</h3><div class="t-card req-set">
+    <input class="field" id="annIn" maxlength="120" placeholder="전체 공지 (예: 3분 남았어요! 증거를 모둠에 공유해요)" style="flex:1;min-width:240px"><button class="btn soft" id="annGo">📢 공지 보내기</button>
+    <button class="btn ${v.paused ? 'primary' : 'ghost'}" id="pauseGo">${v.paused ? '▶️ 다시 시작' : '⏸️ 모두 일시정지'}</button>
+    <button class="btn ghost" id="resetGo">🧹 다음 학급용 기록 초기화</button></div>
+    <div class="t-card req-set"><b>⏱️ 단계별 시간(분)</b>${PHASES.map(p => `<label>${esc(PHASE_INFO[p.id].label.split(' ')[0])} <input type="number" min="1" max="40" class="ptm" data-ph="${p.id}" value="${pm[p.id]}"></label>`).join('')}
+    <span class="mini">합계 ${PHASES.reduce((a, p) => a + (+pm[p.id] || 0), 0)}분</span><button class="btn soft sm" id="ptGo">저장</button><button class="btn soft sm" id="ptTimer">지금 단계 시간으로 타이머</button></div></div>`;
+  html = ops + tmr + `<div class="t-sec"><h3>⭐ 필수 미션 정하기 <small>(45분 수업에 맞게 조절 · 나머지는 도전 미션)</small></h3><div class="t-card req-set">
     <label>📸 증거 사진 ${num('rqP', rq.photos, 3)}장</label><label>📜 건강권 근거 ${num('rqL', rq.laws, 6)}개</label><label>⚖️ 침해 사건 ${num('rqC', rq.cases, 3)}개</label>
     <label><input type="checkbox" id="rqProp" ${rq.proposal ? 'checked' : ''}> 📝 개선 제안서</label><button class="btn soft" id="rqGo">적용</button>
     <span class="mini">기본값: 사진 2 · 근거 1 · 사건 1 · 제안서 (주민 이야기는 항상 필수)</span></div></div>` + html;
   $('tBody').innerHTML = html;
+  $('annGo').onclick = () => { const t = $('annIn').value.trim(); if (!t) return; teacherAct({ action: 'announce', text: t }); $('annIn').value = ''; toast('공지를 보냈어요', 'good'); };
+  $('pauseGo').onclick = () => teacherAct({ action: 'pause', on: !v.paused });
+  $('ptGo').onclick = () => teacherAct({ action: 'phaseTimes', times: Object.fromEntries([...$('tBody').querySelectorAll('.ptm')].map(i => [i.dataset.ph, +i.value])) });
+  $('ptTimer').onclick = () => teacherAct({ action: 'timer', minutes: pm[v.phase] || 5, label: PHASE_INFO[v.phase].label });
+  $('resetGo').onclick = () => openModal(`<h2>🧹 다음 학급용 기록 초기화</h2>
+    <p>방 <b>${esc(v.code)}</b>의 <b>학생 입장, 이동 기록, 사진, 투표, 개선안, 제안서</b>가 모두 지워져요. <b>되돌릴 수 없어요.</b></p>
+    <p class="hint">다른 수업방의 기록은 그대로예요. 방 코드·모둠 수·시간 설정은 남아요. 필요하면 먼저 [CSV 내보내기]로 저장하세요.</p>
+    <label class="f">확인을 위해 방 코드 <b>${esc(v.code)}</b>를 입력하세요</label><input class="field" id="rsIn" maxlength="10" autocomplete="off">
+    <p class="row-sm"><button class="btn primary" id="rsGo">초기화하기</button><button class="btn ghost" id="rsX">취소</button></p>`, m => {
+    m.querySelector('#rsX').onclick = closeModal;
+    m.querySelector('#rsGo').onclick = async () => { const c = m.querySelector('#rsIn').value.trim().toUpperCase(); if (c !== v.code) { toast('방 코드가 달라요', 'barrier'); return; } closeModal(); await teacherAct({ action: 'resetRoom', confirm: c }); toast('이 수업방을 초기화했어요. 다음 학급이 같은 코드로 들어올 수 있어요.', 'good'); };
+  });
   $('tBody').querySelectorAll('[data-timer]').forEach(b => b.onclick = () => teacherAct({ action: 'timer', minutes: Number(b.dataset.timer), label: v.phase === 'council' ? '모둠 토의' : '활동 시간' }));
   $('rqGo').onclick = () => teacherAct({ action: 'setReq', req: { photos: +$('rqP').value, laws: +$('rqL').value, cases: +$('rqC').value, proposal: $('rqProp').checked } });
   $('tBody').querySelectorAll('[data-print-prop]').forEach(b => b.onclick = () => {

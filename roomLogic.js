@@ -120,7 +120,8 @@ function view(room, member, teacher) {
   const base = { code: room.code, phase: room.phase, groups: room.groups, count: Object.keys(room.members).length,
     pilotDecision: room.pilotDecision || null, classTally: tally(room.classVotes),
     question: qs.length ? qs[(room.qIdx[room.phase] || 0) % qs.length] : '', qNum: (room.qIdx[room.phase] || 0) % Math.max(1, qs.length) + 1, qTotal: qs.length,
-    photoSig, slogans, req: room.req || null, timer: room.timer || null, now: Date.now() };
+    photoSig, slogans, req: room.req || null, timer: room.timer || null, now: Date.now(),
+    announce: room.announce || null, paused: !!room.paused, phaseMin: room.phaseMin || null };
   if (teacher) {
     const groupTallies = {};
     for (let g = 0; g < room.groups; g++) groupTallies[g] = tally(room.votes, groupSeats(room, g));
@@ -165,7 +166,7 @@ export function normalizeRoom(r) {
   r.results.first = o(r.results.first); r.results.replay = o(r.results.replay);
   r.cards = o(r.cards); r.votes = o(r.votes); r.classVotes = o(r.classVotes); r.groupReason = o(r.groupReason);
   r.progress = o(r.progress); r.slogans = o(r.slogans); r.steps = o(r.steps); r.qIdx = o(r.qIdx);
-  r.groupLaws = o(r.groupLaws); r.groupOwners = o(r.groupOwners); r.proposals = o(r.proposals); r.req = r.req || null; r.timer = r.timer || null;
+  r.groupLaws = o(r.groupLaws); r.groupOwners = o(r.groupOwners); r.proposals = o(r.proposals); r.req = r.req || null; r.timer = r.timer || null; r.announce = r.announce || null; r.paused = !!r.paused;
   r.pilotDecision = r.pilotDecision || null;
   // 배열이 객체로 돌아오는 경우 정리
   for (const k of ['votes', 'classVotes', 'groupLaws', 'groupOwners']) for (const s of Object.keys(r[k])) r[k][s] = Object.values(r[k][s] || {});
@@ -247,6 +248,22 @@ export function applyAction(room, data, aux) {
         room.replayMap = computeReplayMap(room);
       }
       room.phase = PHASE_IDS[Math.min(idx + 1, PHASE_IDS.length - 1)];
+    }
+    if (data.action === 'announce') { // 전체 공지
+      const t = sanitizeText(data.text, 120);
+      room.announce = t ? { text: t, id: Date.now() } : null;
+    }
+    if (data.action === 'pause') room.paused = !!data.on; // 게임 일시정지·재개
+    if (data.action === 'phaseTimes') {
+      const t = data.times || {};
+      room.phaseMin = Object.fromEntries(PHASE_IDS.filter(id => Number(t[id]) > 0).map(id => [id, Math.max(1, Math.min(40, Math.round(Number(t[id]))))]));
+    }
+    if (data.action === 'resetRoom') { // 다음 학급용: 이 수업방 기록만 비워요(방 코드·교사 키·모둠 수·시간 설정은 유지)
+      if (data.confirm !== room.code) fail('확인을 위해 방 코드를 정확히 입력해 주세요.');
+      const keep = { code: room.code, keyHash: room.keyHash, groups: room.groups, createdAt: room.createdAt, phaseMin: room.phaseMin || null, req: room.req || null };
+      for (const k of Object.keys(room)) delete room[k];
+      Object.assign(room, keep, { phase: 'lobby', resetAt: Date.now() });
+      normalizeRoom(room);
     }
     if (data.action === 'timer') { // 교사: 토의 시간 (0이면 끄기)
       const min = Math.max(0, Math.min(30, Number(data.minutes) || 0));
