@@ -8,6 +8,9 @@ export const ZQ_KEYS = ['zq_sea', 'zq_field', 'zq_pond', 'zq_river', 'zq_forest'
 export const EMOS = ['calm', 'happy', 'worried', 'sad'];
 export const SCENE_KEYS = ['pharmacy', 'counsel', 'healthroom', 'center', 'fire', 'road', 'home', 'hall', 'stop', 'shelter', 'library', 'park', 'clinic', 'sea', 'field', 'pond', 'river', 'forest', 'west'];
 export const CASE_KEYS = ['road', 'sns', 'treat'];
+export const FACADE_KEYS = ['school', 'counsel', 'shelter', 'hall', 'houseG', 'houseJ', 'house3', 'house4', 'center', 'pharmacy', 'fire119', 'library'];
+export const ENDING_KEYS = ['a', 'b', 'c', 'd', 'month', 'month_bad'];
+export const OPENING_KEYS = ['1', '2', '3', '4', '5'];
 
 export const ALL_ASSETS = [
   ...MAIN_KEYS.map(k => `chars/${k}_sheet.png`),
@@ -17,7 +20,10 @@ export const ALL_ASSETS = [
   'sky.png', 'title.png', 'tex/grass.png', 'tex/asphalt.png', 'tex/paving.png',
   ...SCENE_KEYS.map(k => `scenes/${k}.png`),
   ...CASE_KEYS.map(k => `cases/${k}.png`),
-  'ui/law_paper.png', 'ui/steps.png'
+  'ui/law_paper.png', 'ui/steps.png',
+  ...FACADE_KEYS.map(k => `facades/${k}.png`),
+  ...ENDING_KEYS.map(k => `endings/${k}.png`),
+  ...OPENING_KEYS.map(k => `opening/${k}.png`)
 ];
 
 // 이름(…png) → 실제 경로. 가벼운 .webp가 있으면 그것을, 없으면 .png를 써요.

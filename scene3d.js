@@ -2,7 +2,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import { buildCharacter, buildNPC, makeMat, addShadow } from './characters.js';
 import { STEPS6 } from './content.js';
-import { sheet as getSheet, tiledTexture } from './assets.js';
+import { sheet as getSheet, tiledTexture, url as assetUrl } from './assets.js';
 
 export const CAM = { yaw: 0 };
 const ROLE_SHEET_KEYS = ['sora', 'oksun', 'junho'];
@@ -242,6 +242,8 @@ function building(b) {
   const fz = f * (b.d / 2);             // 앞면 z
   const isHouse = b.id.startsWith('house');
   const big = b.id === 'school';
+  const facUrl = assetUrl(`facades/${b.id}.png`); // Codex 정면 그림이 있으면 앞면을 그림으로
+  const useF = !!facUrl;
   // 기단
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.5, 0.45, b.d + 0.5), flat(0xd9d2c3));
   plinth.position.y = 0.22; g.add(plinth);
@@ -271,9 +273,9 @@ function building(b) {
     for (let i = 0; i < nx; i++) {
       const wx = -b.w / 2 + (i + 0.5) * (b.w / nx);
       if (fl === 0 && Math.abs(wx) < 1.8 && nx > 1) continue; // 문 자리
-      windowAt(g, wx, wy, fz + f * 0.05, ry);
+      if (!useF) windowAt(g, wx, wy, fz + f * 0.05, ry);
       windowAt(g, wx, wy, -fz - f * 0.05, ry + Math.PI);
-      if (fl === 0 && isHouse) flowerBox(g, wx, wy - 0.95, fz + f * 0.2, ry);
+      if (fl === 0 && isHouse && !useF) flowerBox(g, wx, wy - 0.95, fz + f * 0.2, ry);
     }
     const nz = Math.max(1, Math.floor(b.d / 4.2));
     for (let i = 0; i < nz; i++) {
@@ -289,9 +291,9 @@ function building(b) {
   const step = new THREE.Mesh(new THREE.BoxGeometry(dw + 1.4, 0.3, 1.2), flat(0xcfc6b4)); step.position.set(0, 0.15, 0.7); ent.add(step);
   const canopy = new THREE.Mesh(new THREE.BoxGeometry(dw + 1.6, 0.18, 1.5), flat(b.roof)); canopy.position.set(0, 3.55, 0.7); canopy.rotation.x = 0.12; ent.add(canopy);
   for (const sx of [-1, 1]) { const pl = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 0.55, 8), flat(0xc9845a)); pl.position.set(sx * (dw / 2 + 0.9), 0.55, 0.8); ent.add(pl); const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 0), flat(0x5fae55)); bush.position.set(sx * (dw / 2 + 0.9), 1.05, 0.8); ent.add(bush); }
-  ent.position.set(0, 0, fz); ent.rotation.y = ry; g.add(ent);
+  ent.position.set(0, 0, fz); ent.rotation.y = ry; if (!useF) g.add(ent);
   // 건물별 특징
-  const front = (o, x, y, dz = 0.2) => { o.position.set(x, y, fz + f * dz); o.rotation.y = ry; g.add(o); return o; };
+  const front = (o, x, y, dz = 0.2) => { o.position.set(x, y, fz + f * dz); o.rotation.y = ry; if (!useF) g.add(o); return o; };
   if (b.id === 'school') {
     const clock = new THREE.Group();
     const face = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.2, 24), flat(0xffffff)); face.rotation.x = Math.PI / 2; clock.add(face);
@@ -302,7 +304,7 @@ function building(b) {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 9, 6), flat(0xcccccc)); pole.position.set(b.w / 2 + 3, 4.5, fz + f * 3); g.add(pole);
     const flag = new THREE.Mesh(new THREE.PlaneGeometry(2, 1.3), new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide })); flag.position.set(b.w / 2 + 4, 8.3, fz + f * 3); g.add(flag);
   }
-  if (b.id === 'pharmacy' || b.id === 'shelter') {
+  if ((b.id === 'pharmacy' || b.id === 'shelter') && !useF) {
     awning(g, 0, 3.4, fz + f * 0.1, ry, b.w - 1, b.id === 'pharmacy' ? 0x3fa58c : 0x4d925c, 0xffffff);
   }
   if (b.id === 'pharmacy') {
@@ -344,6 +346,7 @@ function building(b) {
   if (isHouse) {
     const ch = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.8, 0.8), flat(0xb5784a)); ch.position.set(b.w / 4, b.h + roofH * 0.75, -b.d / 5); g.add(ch);
   }
+  if (useF) facadeCard(g, facUrl, b, f, fz, roofH);
   g.position.set(b.x, baseY, b.z);
   if (b.label) {
     const lab = makeLabel(b.label, { size: 46, scale: 0.022, border: '#00000018' });
@@ -351,6 +354,34 @@ function building(b) {
     g.add(lab);
   }
   return addShadow(g);
+}
+// 정면 그림 카드: 건물 앞면에 붙여요(지붕 끝까지 덮는 크기)
+const _texLoader = new THREE.TextureLoader();
+const _facTex = new Map();
+function facadeCard(g, src, b, f, fz, roofH) {
+  const card = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({ transparent: true, alphaTest: 0.35, color: 0xffffff, emissive: 0x3a3a3a }));
+  card.userData.noShadowCast = true;
+  card.visible = false;
+  const fit = (aspect) => {
+    let h = b.h + 0.35 + roofH + 0.25;
+    let w = h / aspect;
+    const lo = b.w * 0.92, hi = b.w + 2.4;
+    if (w < lo) { w = lo; h = w * aspect; } else if (w > hi) { w = hi; h = w * aspect; }
+    card.scale.set(w, h, 1);
+    card.position.set(0, h / 2 + 0.05, fz + f * 0.08);
+    card.rotation.y = f > 0 ? 0 : Math.PI;
+    card.visible = true;
+  };
+  let tex = _facTex.get(src);
+  if (!tex) {
+    tex = _texLoader.load(src, t => { t.userData.ready = true; for (const fn of t.userData.wait || []) fn(); t.userData.wait = []; });
+    tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.userData.wait = [];
+    _facTex.set(src, tex);
+  }
+  card.material.map = tex; card.material.emissiveMap = tex;
+  const go = () => fit(tex.image.height / tex.image.width);
+  if (tex.userData.ready) go(); else tex.userData.wait.push(go);
+  g.add(card);
 }
 function door(x, z, y, w = 2.2, color = 0x7a5236, faceZ = 1) {
   const d = new THREE.Mesh(new THREE.BoxGeometry(w, 3, 0.25), makeMat(color));

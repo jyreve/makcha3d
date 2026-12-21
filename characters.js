@@ -14,7 +14,7 @@ export function makeMat(color, opts = {}) {
   });
 }
 export function addShadow(obj, cast = true, receive = true) {
-  obj.traverse(c => { if (c.isMesh) { c.castShadow = cast; c.receiveShadow = receive; } });
+  obj.traverse(c => { if (c.isMesh) { c.castShadow = cast && !c.userData.noShadowCast; c.receiveShadow = receive; } });
   return obj;
 }
 
