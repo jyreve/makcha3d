@@ -111,13 +111,35 @@ export class Stage {
   setContent(group) {
     if (this.content) {
       this.scene.remove(this.content);
+      // 다시 시작할 때 메모리가 쌓이지 않도록 도형·재질·글자 그림을 정리해요(공유 그림은 필요하면 다시 올라가요)
+      const mats = new Set();
       this.content.traverse(o => {
         if (o.userData?.dispose) o.userData.dispose();
         if (o.geometry) o.geometry.dispose();
+        const m = o.material; if (m) (Array.isArray(m) ? m : [m]).forEach(x => mats.add(x));
       });
+      for (const m of mats) { if (m.map && m.map.isCanvasTexture) m.map.dispose(); m.dispose(); }
     }
     this.content = group;
     if (group) this.scene.add(group);
+  }
+  // 8단계: 그래픽 품질 (low·medium·high)
+  setQuality(q) {
+    this.quality = q;
+    const dpr = window.devicePixelRatio || 1;
+    const pr = q === 'low' ? 1 : q === 'medium' ? Math.min(dpr, 1.25) : Math.min(dpr, 1.75);
+    this.renderer.setPixelRatio(pr);
+    const sh = q !== 'low';
+    const changed = this.renderer.shadowMap.enabled !== sh;
+    this.renderer.shadowMap.enabled = sh;
+    this.sun.castShadow = sh;
+    this.renderer.shadowMap.type = q === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    const ms = q === 'high' ? 2048 : 1024;
+    if (this.sun.shadow.mapSize.x !== ms) { this.sun.shadow.mapSize.set(ms, ms); if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; } }
+    this.camera.far = q === 'low' ? 520 : 1400; this.camera.updateProjectionMatrix();
+    if (this.scene.fog) { this.scene.fog.near = q === 'low' ? 140 : 200; this.scene.fog.far = q === 'low' ? 420 : 620; }
+    if (changed) this.scene.traverse(o => { const m = o.material; if (m) (Array.isArray(m) ? m : [m]).forEach(x => { x.needsUpdate = true; }); });
+    this.resize();
   }
   // 그림자가 플레이어를 따라다니게 (넓은 지도에서도 선명하게)
   followShadow(x, z) {

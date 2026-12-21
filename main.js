@@ -70,13 +70,48 @@ function onClassMeta(v) {
   S.classPaused = !!v.paused;
 }
 let netWasBad = false;
-function netBad() { if (!netWasBad) { netWasBad = true; const b = document.getElementById('netBar'); if (b) b.classList.remove('hidden'); } }
+function netBad() { if (!S.net) return; if (!netWasBad) { netWasBad = true; const b = document.getElementById('netBar'); if (b) b.classList.remove('hidden'); } }
 function netOk() { if (netWasBad) { netWasBad = false; const b = document.getElementById('netBar'); if (b) b.classList.add('hidden'); toast('✅ 다시 연결됐어요', 'good'); } }
 const EXPECTED_ASSETS = ['sky.png', 'title.png', ...R.ROLE_KEYS.flatMap(k => ['happy', 'calm', 'worried', 'sad'].map(e => `portraits/${k}_${e}.png`))];
 function probe(name) {
   return new Promise(res => { const i = new Image(); i.onload = () => res(true); i.onerror = () => res(false); i.src = 'assets/' + name; });
 }
+// ───────── 8단계: 그래픽 품질 ─────────
+function autoQuality() {
+  const mem = navigator.deviceMemory || 8, cores = navigator.hardwareConcurrency || 8;
+  const touch = matchMedia('(pointer: coarse)').matches;
+  if (mem <= 4 || cores <= 4) return 'low';
+  if (touch || cores <= 8) return 'medium';
+  return 'high';
+}
+function qualitySetting() { return localStorage.getItem('makcha_q') || 'auto'; }
+function applyQuality() { const q = qualitySetting(); stage.setQuality(q === 'auto' ? (S.autoQ || autoQuality()) : q); }
+// 느리면(자동일 때만) 한 단계 낮춰요
+const FPS = { t: 0, n: 0, checked: false };
+function watchFps(dt) {
+  if (FPS.checked || qualitySetting() !== 'auto' || S.mode !== 'village') return;
+  FPS.t += dt; FPS.n++;
+  if (FPS.t > 8) {
+    FPS.checked = true;
+    const fps = FPS.n / FPS.t;
+    const cur = stage.quality;
+    if (fps < 24 && cur !== 'low') { S.autoQ = cur === 'high' ? 'medium' : 'low'; applyQuality(); toast(`화면이 부드럽게 움직이도록 그래픽을 '${S.autoQ === 'low' ? '낮음' : '보통'}'으로 바꿨어요 (☰ 메뉴에서 바꿀 수 있어요)`); }
+  }
+}
+// ───────── 8단계: 불러오기 진행률·다시 시도 ─────────
+function loadStep(pct, text) { const b = document.getElementById('loadBar'); if (!b) return; b.classList.remove('hidden'); b.querySelector('i').style.width = pct + '%'; b.querySelector('span').textContent = `${text} ${pct}%`; }
+function loadDone() { const b = document.getElementById('loadBar'); if (b) b.classList.add('hidden'); }
 async function boot() {
+  applyQuality();
+  try { await bootInner(); loadDone(); }
+  catch (e) {
+    console.error(e);
+    const b = document.getElementById('loadBar');
+    if (b) { b.classList.remove('hidden'); b.classList.add('err'); b.querySelector('span').textContent = '불러오기에 실패했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.'; b.querySelector('button').classList.remove('hidden'); }
+  }
+}
+async function bootInner() {
+  loadStep(5, '서버 확인 중');
   try {
     const info = await api({ action: 'info' });
     S.serverOk = true; S.lan = info.lan || []; S.port = info.port; S.online = !!info.online;
@@ -85,10 +120,15 @@ async function boot() {
     S.serverOk = false;
     await A.probeAll();
   }
+  loadStep(30, '그림 찾는 중');
   for (const a of A.ALL_ASSETS) if (A.has(a)) S.assets.add(a);
+  loadStep(45, '캐릭터 불러오는 중');
   await A.loadAllSheets();
+  loadStep(70, '아이콘 불러오는 중');
   await A.loadStepIcons();
+  loadStep(85, '표정 그림 불러오는 중');
   await A.loadPortraits();
+  loadStep(100, '준비 완료');
   if (S.assets.has('title.png')) {
     $('titleArt').innerHTML = `<img src="${A.url('title.png')}" alt="막차가 떠나기 전에">`;
     document.documentElement.style.setProperty('--hero-img', `url("${A.url('title.png')}")`);
@@ -2621,6 +2661,7 @@ $('menuBtn').onclick = () => {
   openModal(`<h2>메뉴</h2>
     <p class="hint">조작: 조이스틱 또는 방향키(WASD)로 이동 · 빈 화면을 끌면 시점 회전 · E/Space 큰 버튼 · M 지도 · N 노트 · G 길 안내 · ESC 닫기</p>
     <div class="ctrl-pick"><b>🎮 조작 방식</b>${[['auto', '자동'], ['keys', '키보드·마우스'], ['touch', '터치(조이스틱)']].map(([k, t]) => `<button class="chip ${ctrlMode() === k ? 'on' : ''}" data-ctrl="${k}">${t}</button>`).join('')}</div>
+    <div class="ctrl-pick"><b>🖥️ 그래픽 품질</b>${[['auto', '자동'], ['low', '낮음'], ['medium', '보통'], ['high', '높음']].map(([k, t]) => `<button class="chip ${qualitySetting() === k ? 'on' : ''}" data-q="${k}">${t}</button>`).join('')}<small class="mini">느린 컴퓨터·태블릿은 ‘낮음’</small></div>
     ${S.mode === 'village' ? '<button class="choice" id="mTut">🎮 조작 방법 다시 보기</button>' : ''}
     <button class="choice" id="mOpen">🎬 오프닝 다시 보기</button>
     <button class="choice" id="mMute">${muted() ? '🔇 효과음 켜기' : '🔊 효과음 끄기'}</button>
@@ -2636,6 +2677,7 @@ $('menuBtn').onclick = () => {
       m.querySelectorAll('[data-ctrl]').forEach(x => x.classList.toggle('on', x === b));
       if (S.mode === 'village') $('joy').classList.toggle('hidden', !useJoystick());
     });
+    m.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { localStorage.setItem('makcha_q', b.dataset.q); applyQuality(); m.querySelectorAll('[data-q]').forEach(x => x.classList.toggle('on', x === b)); toast('그래픽 품질을 바꿨어요'); });
     m.querySelector('#mMute').onclick = () => { setMuted(!muted()); closeModal(); toast(muted() ? '🔇 효과음을 껐어요' : '🔊 효과음을 켰어요'); };
     m.querySelector('#mOpen').onclick = () => { closeModal(); playOpening(null); };
     const tu = m.querySelector('#mTut');
@@ -2900,6 +2942,7 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  watchFps(dt);
   try {
     if (S.mode === 'village' && S.sim) updateVillage(dt);
     else if (S.mode === 'hall' && S.hall) updateHall(dt);

@@ -535,3 +535,6 @@ table.mstats { width: 100%; border-collapse: collapse; font-size: 16px; } table.
 #pauseOv b { font-size: 28px; } #pauseOv p { font-size: 18px; margin: 8px 0 0; }
 #netBar { position: fixed; left: 50%; top: 8px; transform: translateX(-50%); z-index: 90; background: #c0392b; color: #fff; border-radius: 999px; padding: 6px 16px; font-weight: 800; }
 .ptm { width: 52px; font: inherit; padding: 2px 4px; border-radius: 8px; border: 1px solid #ddd; }
+#loadBar { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 95; background: rgba(255,255,255,.96); border-radius: 16px; padding: 10px 16px; box-shadow: var(--shadow); min-width: 300px; text-align: center; font-weight: 800; }
+#loadBar .lb2 { height: 8px; background: #eef1f4; border-radius: 6px; overflow: hidden; margin-top: 6px; } #loadBar .lb2 i { display: block; height: 100%; width: 0; background: #ffb020; transition: width .3s; }
+#loadBar.err { color: #c0392b; } #loadBar button { margin-top: 8px; }
