@@ -12,44 +12,51 @@
 <canvas id="view"></canvas>
 
 <!-- 첫 화면 -->
-<section id="home" class="screen">
+<section id="home" class="screen home">
+  <div class="hero"><div id="titleArt"></div></div>
+  <div class="hero-shade"></div>
   <div class="home-card">
-    <div class="title-art" id="titleArt"><span>🚌</span></div>
-    <p class="kicker">중2 보건 · 건강권 복습 3D 게임 · 🔍 건강권 탐정단</p>
-    <h1>막차가 떠나기 전에</h1>
-    <div class="notice">
-      <b>📢 운행 중단 예정 공고</b>
-      <p>지난달 오후 4시 20분 버스 탑승 기록 <b>0명</b>. 다음 주부터 운행 중단 예정.</p>
+    <div class="badges"><span class="bdg coral">중2 보건</span><span class="bdg mint">건강권 복습 3D</span><span class="bdg sky">🔍 건강권 탐정단</span></div>
+    <h1 class="game-title"><span class="t1">막차가</span><span class="t2">떠나기 전에</span></h1>
+    <div class="notice ticket">
+      <div class="tk-head">📢 운행 중단 예정 공고</div>
+      <p>지난달 <b>오후 4시 20분</b> 버스 탑승 기록 <b class="zero">0명</b><br>다음 주부터 운행 중단 예정</p>
       <p class="quote">“저는 매주 그 버스를 타려고 뛰었는데요.” — 소라</p>
     </div>
-    <p class="core">🔥 폭염경보 35°C의 금요일 오후. 마을에 건강자원이 있다면, <b>누구나</b> 이용할 수 있을까?<br><small>탐정이 되어 장벽 증거·법전 페이지·건강자원을 모으고, 마을을 바꿔 보세요.</small></p>
+    <p class="core">🔥 폭염경보 35°C 금요일 오후<br><b>마을의 건강자원, 누구나 이용할 수 있을까?</b></p>
     <div id="netBlock">
       <div class="join-row">
-        <input id="codeInput" maxlength="6" placeholder="방 코드 6자리" autocomplete="off" inputmode="latin">
-        <button id="joinBtn" class="btn primary">학생 입장</button>
+        <input id="codeInput" maxlength="6" placeholder="방 코드" autocomplete="off" inputmode="latin">
+        <button id="joinBtn" class="btn primary big">학생 입장 ▶</button>
       </div>
       <div class="row-sm">
-        <label>모둠 수 <select id="groupSel"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></label>
-        <button id="teacherBtn" class="btn ghost">교사용 방 열기</button>
+        <label class="gsel">모둠 수 <select id="groupSel"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></label>
+        <button id="teacherBtn" class="btn ghost">🧑‍🏫 교사용 방 열기</button>
       </div>
       <p id="resumeNote" class="hint"></p>
     </div>
     <p id="noServer" class="hint hidden">교실 서버 없이 열려 있어요. 혼자 연습만 할 수 있어요.</p>
-    <button id="practiceBtn" class="btn soft">혼자 연습하기</button>
+    <button id="practiceBtn" class="btn gold big">🎮 혼자 연습하기</button>
   </div>
 </section>
 
 <!-- 혼자 연습 설정 -->
-<section id="practice" class="screen hidden">
-  <div class="panel wide">
-    <h2>혼자 연습</h2>
-    <p class="hint">주민을 고르고, 바꿔 볼 조건을 켜거나 끈 뒤 마을을 직접 걸어 보세요.</p>
+<section id="practice" class="screen select hidden">
+  <div class="hero blur"></div>
+  <div class="hero-shade"></div>
+  <div class="select-wrap">
+    <div class="select-head">
+      <h2>누구의 하루를 걸어 볼까요?</h2>
+      <p>주민을 고르고, 바꿔 볼 마을 조건을 켜 보세요.</p>
+    </div>
     <div id="roleCards" class="role-cards"></div>
-    <h3>마을 조건</h3>
-    <div id="policyToggles" class="policy-toggles"></div>
-    <div class="row-sm">
-      <button id="practiceGo" class="btn primary">마을 걸어 보기</button>
-      <button id="practiceHall" class="btn soft">대회의장 둘러보기</button>
+    <div class="cond-box">
+      <h3>🛠️ 마을 조건 바꾸기 <small>켜면 마을이 달라져요</small></h3>
+      <div id="policyToggles" class="policy-toggles"></div>
+    </div>
+    <div class="row-sm actions">
+      <button id="practiceGo" class="btn primary big">🚶 마을 걸어 보기</button>
+      <button id="practiceHall" class="btn gold">🏛️ 대회의장 둘러보기</button>
       <button class="btn ghost" data-home>처음으로</button>
     </div>
   </div>

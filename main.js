@@ -61,7 +61,11 @@ async function boot() {
   await A.loadAllSheets();
   await A.loadStepIcons();
   await A.loadPortraits();
-  if (S.assets.has('title.png')) $('titleArt').innerHTML = `<img src="${A.url('title.png')}" alt="막차가 떠나기 전에">`;
+  if (S.assets.has('title.png')) {
+    $('titleArt').innerHTML = `<img src="${A.url('title.png')}" alt="막차가 떠나기 전에">`;
+    document.documentElement.style.setProperty('--hero-img', `url("${A.url('title.png')}")`);
+  }
+    document.documentElement.style.setProperty('--hero-img', `url("${A.url('title.png')}")`);
   if (S.assets.has('sky.png')) stage.setSkyImage(A.url('sky.png'));
   if (A.has('ui/law_paper.png')) document.documentElement.style.setProperty('--law-paper', `url("${A.url('ui/law_paper.png')}")`);
   $('vn').addEventListener('click', vnAdvance);
@@ -128,14 +132,19 @@ function startHomeBackdrop() {
 
 // ───────── 혼자 연습 설정 ─────────
 function renderPracticeSetup() {
+  const TAGS = ['🎒 중학생 · 상담 후 귀가', '👵 어르신 · 무더위 쉼터로', '♿ 휠체어 · 보건지소 진료'];
+  const COLS = ['#ff7468', '#a77bd8', '#3da88f'];
   $('roleCards').innerHTML = ROLES.map((r, i) => `
-    <div class="role-card ${S.practice.role === i ? 'on' : ''}" data-role="${i}">
-      ${portrait(i, 'calm', 'pimg')}
-      <b>${esc(r.name)}</b><small>${esc(r.story)}</small>
+    <div class="role-card ${S.practice.role === i ? 'on' : ''}" data-role="${i}" style="--rc:${COLS[i]}">
+      <div class="rc-art">${portrait(i, S.practice.role === i ? 'happy' : 'calm', 'pimg')}</div>
+      <div class="rc-body"><span class="rc-tag">${TAGS[i]}</span><b>${esc(r.name)}</b><small>${esc(r.story)}</small></div>
+      <span class="rc-check">✓ 선택</span>
     </div>`).join('');
   $('policyToggles').innerHTML = POLICY_IDS.map(id => {
     const p = POLICIES[id];
-    return `<button class="pol ${S.practice.picks.includes(id) ? 'on' : ''}" style="--c:${p.badgeColor}" data-pol="${id}">${esc(p.label)}<small>${esc(p.effect)}</small></button>`;
+    const ic = { late: '🕓', stop: '🚏', hall: '🏛️', shade: '🌳' }[id] || '🛠️';
+    const on = S.practice.picks.includes(id);
+    return `<button class="pol ${on ? 'on' : ''}" style="--c:${p.badgeColor}" data-pol="${id}"><span class="pic">${ic}</span><span class="ptx">${esc(p.label)}<small>${esc(p.effect)}</small></span><span class="sw ${on ? 'on' : ''}"></span></button>`;
   }).join('');
 }
 $('roleCards').addEventListener('click', e => {
