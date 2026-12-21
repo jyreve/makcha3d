@@ -1,6 +1,6 @@
 // 막차가 떠나기 전에 3D — 화면·조작·교실 연결
 import {
-  THREE, Stage, tickWorld, buildVillage, buildHall, drawHallScreen, makeAvatar, animateAvatar, makeEmoteSprite,
+  THREE, Stage, tickWorld, updateOcclusion, buildVillage, buildHall, drawHallScreen, makeAvatar, animateAvatar, makeEmoteSprite,
   makeBeacon, buildBus, busPose, HALL, tablePos, GROUP_COLORS, makeScroll, makeNPCAvatar, makeMarker, buildCar, makeLabel, CAM
 } from './scene3d.js';
 import * as A from './assets.js';
@@ -12,7 +12,7 @@ import { paintedScene } from './scenes.js';
 import * as NET from './net.js';
 import {
   GAME_TITLE, TAGS, TAG_IDS, LAWS, RESOURCES, VILLAGERS, CASES, CASE_IDS, ROAD_ZONE, photoSpots, PHOTO_GOAL, RES_GOAL,
-  OWNERS, STEPS6, PHASE_INFO, RIGHTS, ZONE_QUESTS, ZQ_SENTENCE
+  OWNERS, STEPS6, PHASE_INFO, RIGHTS, ZONE_QUESTS, ZQ_SENTENCE, FREE_TASKS
 } from './content.js';
 
 const $ = id => document.getElementById(id);
@@ -336,6 +336,7 @@ function clearWorld() {
   stage.setContent(null);
   S.sim = null; S.me = null; S.bus = null; S.beacon = null; S.hall = null; S.world = null; S.leaveT = -1; S.ended = false;
   S.npcs = []; S.scrolls = []; S.marks = []; S.spots = []; S.car = null; S.snsAt = 0; S.near = null; S.nearSpot = null; S.nearKey = ''; S.mates = null;
+  S.zqs = []; S.runId = (S.runId || 0) + 1; S.lastSceneClose = 0;
   $('bubble').classList.add('hidden');
   $('heatFx').classList.add('hidden');
   if (!$('vn').classList.contains('hidden')) closeScene();
@@ -447,6 +448,7 @@ function updateVillage(dt) {
   // 캐릭터
   S.me.position.set(sim.x, sim.y, sim.z);
   S.me.rotation.y = sim.ry;
+  updateOcclusion(stage.camera, S.world, S.me.position, dt);
   animateAvatar(S.me, sim.moving && !paused, dt);
   // 버스
   let pose;
@@ -507,7 +509,8 @@ function handleSimEvent(e) {
     else {
       // 막차를 놓치거나 기록이 끝나도 계속 걸으며 미션을 할 수 있게
       S.sim.freeRoam = true;
-      setTimeout(() => { if (!S.ended) { S.ended = true; showResult(); } }, 1600);
+      const rid = S.runId;
+      setTimeout(() => { if (!S.ended && S.runId === rid) { S.ended = true; showResult(); } }, 1600);
     }
   }
   renderActions();
@@ -553,7 +556,17 @@ function renderHud() {
 function renderQuest(reset) {
   const sim = S.sim;
   if (!sim) return;
-  $('questList').innerHTML = sim.freeRoam ? '<li class="done">주민 이야기 끝 · 자유 탐사 중</li>' : sim.questState().map(q => `<li class="${q.done ? 'done' : ''}">${esc(q.text)}</li>`).join('');
+  if (sim.freeRoam || sim.outcome) {
+    // 주민 이야기 결과는 기록으로, 화면에는 새 탐정 임무
+    const ft = FREE_TASKS[sim.roleKey];
+    $('goalText').textContent = '🔍 새로운 탐정 임무';
+    const goals = (sim.outcome?.goals || []).map(g => `<li class="res ${g.ok ? 'ok' : g.part ? 'part' : 'no'}">${g.ok ? '✅' : g.part ? '🔸' : '❌'} ${esc(g.text)}</li>`).join('');
+    $('questList').innerHTML = `<li class="plain sub">📜 주민 이야기 결과</li>${goals}<li class="plain sub ft">${esc(ft.title)}</li>`
+      + ft.tasks.map(t => `<li class="${t.check(S.nb) ? 'done' : ''}">${esc(t.text)}</li>`).join('');
+  } else {
+    $('goalText').textContent = '🎯 ' + ROLES[sim.roleIndex].goal;
+    $('questList').innerHTML = sim.questState().map(q => `<li class="${q.done ? 'done' : ''}">${esc(q.text)}</li>`).join('');
+  }
   const c = nbCounts();
   const row = (ok, txt) => `<li class="${ok ? 'done' : ''}">${txt}</li>`;
   $('missionList').innerHTML = row(c.photos >= PHOTO_GOAL, `📸 장벽 증거 사진 <b>${c.photos}</b>/${PHOTO_GOAL}`) + row(c.laws >= 6, `📜 법전 페이지 <b>${c.laws}</b>/6`)
@@ -618,12 +631,18 @@ function openCounsel() {
     bg: 'counsel', left: meArt('worried'), right,
     lines: [
       { who: 'right', text: '소라 왔구나. 오늘 상담은 16:00부터 16:30까지야.' },
-      { who: 'left', text: `그런데 막차가 ${R.fmt(sim.busMin)}이에요. ${walk}…` },
+      { who: 'left', text: sim.busState === 'gone' ? `막차(${R.fmt(sim.busMin)})는 벌써 떠났어요…` : `그런데 막차가 ${R.fmt(sim.busMin)}이에요. ${walk}…` },
       { who: 'narr', text: `지금 시각 ${R.fmt(sim.clock)}. 어떻게 할까요?` }
     ],
     choices: [
-      { html: '끝까지 상담 받기 <small>16:30에 끝나요. 하고 싶은 말을 다 할 수 있어요.</small>', on: () => { closeScene(); sim.counselAction('full'); renderQuest(); } },
-      { html: '16:12에 멈추고 정류장으로 뛰기 <small>막차는 탈 수 있을지도 몰라요. 상담은 중간에 끝나요.</small>', on: () => { closeScene(); sim.counselAction('early'); renderQuest(); } },
+      ...sim.counselOptions().map(k => ({
+        html: {
+          full: '끝까지 상담 받기 <small>16:30에 끝나요. 하고 싶은 말을 다 할 수 있어요.</small>',
+          early: '16:12에 멈추고 정류장으로 뛰기 <small>막차는 탈 수 있을지도 몰라요. 상담은 중간에 끝나요.</small>',
+          now: `지금(${R.fmt(sim.clock)}) 바로 멈추고 정류장으로 뛰기 <small>상담은 여기서 끝나요.</small>`
+        }[k],
+        on: () => { closeScene(); sim.counselAction(k); renderQuest(); renderActions(); }
+      })),
       { html: '잠깐 밖에 나가기', on: () => closeScene() }
     ]
   });
@@ -745,7 +764,7 @@ function showChoices() {
   const ch = el.querySelector('.vn-choices');
   if (!VN.choices) { closeScene(); VN.onDone && VN.onDone(); return; }
   ch.innerHTML = VN.choices.map((c, i) => `<button class="vn-choice" data-i="${i}">${c.html || esc(c.t)}</button>`).join('');
-  ch.querySelectorAll('[data-i]').forEach(b => b.onclick = e => { e.stopPropagation(); const c = VN.choices[+b.dataset.i]; VN.choices = null; c.on && c.on(); });
+  ch.querySelectorAll('[data-i]').forEach(b => b.onclick = e => { e.stopPropagation(); if (!VN.choices) return; const c = VN.choices[+b.dataset.i]; VN.choices = null; ch.querySelectorAll('button').forEach(x => x.disabled = true); c.on && c.on(); });
 }
 function vnAdvance() {
   if (VN.typing) { clearInterval(VN.typing); VN.typing = null; $('vn').querySelector('.vn-text').textContent = VN.full; afterTyped(); return; }
@@ -756,6 +775,7 @@ function vnAdvance() {
 }
 function closeScene() {
   clearInterval(VN.typing); VN.typing = null;
+  S.lastSceneClose = performance.now();
   $('vn').classList.add('hidden');
   S.modalOpen = !$('modal').classList.contains('hidden');
 }
@@ -894,11 +914,12 @@ function updateMissions(dt) {
     S.roadArmed = false;
     S.car.visible = true; S.car.userData.x = px - 26;
     toast('🚗 차가 바로 옆으로 쌩 지나가요!', 'barrier');
-    setTimeout(() => openCase('road'), 1100);
+    const rid = S.runId;
+    setTimeout(() => { if (S.runId !== rid) return; if (!S.modalOpen) openCase('road'); else S.roadArmed = true; }, 1100);
   }
   if (!inRoad) S.roadArmed = true;
   // 사건: SNS
-  if (S.snsAt && performance.now() > S.snsAt && !('sns' in S.nb.cases)) { S.snsAt = 0; openCase('sns'); return; }
+  if (S.snsAt && performance.now() > S.snsAt && !('sns' in S.nb.cases) && !S.nb.later?.sns && canInterrupt()) { S.snsAt = 0; phonePing(); return; }
   // 가까운 대상
   let near = null, best = 99;
   for (const n of S.npcs) { const d = Math.hypot(n.def.x - px, n.def.z - pz); if (d < 4.5 && d < best) { best = d; near = { type: 'npc', n }; } }
@@ -1145,9 +1166,47 @@ function answerRes(d, k, bg, left, right) {
     ]
   });
 }
+// 돌발 사건이 끼어들어도 되는 때인지 (메인 퀘스트·대화 중에는 미뤄요)
+function canInterrupt() {
+  const sim = S.sim;
+  if (!sim || S.modalOpen || S.leaveT >= 0 || S.ended) return false;
+  if (performance.now() - (S.lastSceneClose || 0) < 4000) return false;
+  if (sim.counseling) return false;
+  if (sim.roleKey === 'sora' && sim.counsel === 'waiting' && sim.near('counsel', 8)) return false;
+  if (!sim.freeRoam && !sim.outcome) {
+    const t = questTarget();
+    if (t && Math.hypot(t.x - sim.x, t.z - sim.z) < 10) return false;
+    if (sim.busState === 'atStop') return false;
+  }
+  return true;
+}
+// 📱 띠링! — 바로 사건을 열지 않고 확인할지 물어봐요
+function phonePing() {
+  const sim = S.sim;
+  const who = sim.roleKey === 'sora' ? (sim.counsel === 'waiting' ? '상담을 기다리던 소라' : '소라') : ROLES[sim.roleIndex].name;
+  const from = sim.roleKey === 'oksun' ? '손주가' : '친구가';
+  playScene({
+    bg: 'sns', left: meArt('calm'),
+    lines: [
+      { who: 'narr', text: '📱 띠링!' },
+      { who: 'narr', text: `${who}의 휴대전화에 ${from} 보내온 메시지가 도착했어요.` },
+      { who: 'narr', text: '수상한 광고가 들어 있는 것 같아요. 지금 확인해 볼까요?' }
+    ],
+    choices: [
+      { html: '📱 지금 확인하기', on: () => openCase('sns') },
+      { html: '⏰ 나중에 확인하기 <small>탐정 노트 › 사건에서 다시 볼 수 있어요</small>', on: () => { S.nb.later = { ...(S.nb.later || {}), sns: 1 }; saveNb(); closeScene(); toast('📓 탐정 노트 › 사건에서 언제든 다시 확인할 수 있어요'); renderQuest(); } }
+    ]
+  });
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-opencase]');
+  if (!b) return;
+  closeModal(); openCase(b.dataset.opencase);
+});
 function openCase(id) {
   const c = CASES[id];
   if (!c || id in S.nb.cases) { closeScene(); return; }
+  if (S.nb.later?.[id]) { delete S.nb.later[id]; saveNb(); }
   const bg = id === 'road' ? 'road' : id === 'sns' ? 'sns' : 'treat';
   const left = meArt('worried');
   const right = id === 'treat' ? { ...standArt('npc', 'grandpa'), name: '이웃 할아버지' } : null;
@@ -1224,7 +1283,8 @@ function openNotebook(tab = 'law') {
     body = zqNotebook(nb);
   } else {
     body = CASE_IDS.map(id => `<div class="lawcard ${id in nb.cases ? '' : 'locked'}"><b>${esc(CASES[id].title)}</b> ${id in nb.cases ? (nb.cases[id] ? '✅' : '❌') : ''}
-      <p>${id in nb.cases ? `좋은 대처: ${esc(CASES[id].opts.find(o => o.ok).t)}<br><small>관련 권리: ${esc(CASES[id].right)}</small>` : '아직 만나지 못한 사건이에요.'}</p></div>`).join('');
+      <p>${id in nb.cases ? `좋은 대처: ${esc(CASES[id].opts.find(o => o.ok).t)}<br><small>관련 권리: ${esc(CASES[id].right)}</small>` : nb.later?.[id] ? '📱 아직 확인하지 않은 메시지가 있어요.' : '아직 만나지 못한 사건이에요.'}</p>
+      ${!(id in nb.cases) && nb.later?.[id] && S.sim ? `<button class="btn soft" data-opencase="${id}">📱 지금 확인하기</button>` : ''}</div>`).join('');
   }
   openModal(`<h2>📓 탐정 노트</h2><div class="nbtabs">${tabs.map(([k, l]) => `<button class="chip ${k === tab ? 'on' : ''}" style="--c:#ff7468" data-tab="${k}">${l}</button>`).join('')}</div>
     <div class="nbbody">${body}</div><p><button class="btn primary" id="ok">닫기</button></p>`, m => {
@@ -2161,3 +2221,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 boot();
 window.__makcha = S; // 점검용
+S.dbg = { renderQuest };

@@ -199,6 +199,7 @@ export const ROLE_CFG = {
   junho:  { speed: 3.2, startMin: 16 * 60 + 0, spawn: [34, 13.5], face: Math.PI, mood: 60 }
 };
 export const ROLE_KEYS = ['sora', 'oksun', 'junho'];
+export const COUNSEL_START = 16 * 60, COUNSEL_END = 16 * 60 + 30, COUNSEL_EARLY = 16 * 60 + 12;
 
 export const QUESTS = {
   sora: [
@@ -271,6 +272,7 @@ export class PlaySim {
 
   barrier(place, text, mood = -10, tag = 'move') {
     if (this.barriers.some(b => b.place === place && b.text === text)) return;
+    if (place === this.stopPlace?.name && this.barriers.some(b => b.place === place && b.tag === 'time') && tag === 'time') return;
     this.barriers.push({ place, text, tag, min: this.clock });
     this.mood = Math.max(0, Math.min(100, this.mood + mood));
     this.events.push({ type: 'barrier', place, text, tag });
@@ -345,6 +347,11 @@ export class PlaySim {
     if (this.roleKey === 'oksun') this.updateHeat(minutes, moving);
     this.checkZones();
     this.updateBus(prev);
+    // 소라: 막차도 떠나고 상담 시간도 끝났으면 판정
+    if (!this.outcome && this.roleKey === 'sora' && !this.counseling && this.busState === 'gone' && !this.boarded && this.clock >= COUNSEL_END && ['none', 'waiting'].includes(this.counsel)) {
+      this.counsel = this.counsel === 'waiting' ? 'missed' : this.counsel;
+      this.onBusMissedFinal();
+    }
     if (!this.outcome && this.clock >= END_OF_DAY) {
       this.finish(false, 'timeout', '17시가 넘도록 목적지에 닿지 못했어요.');
     }
@@ -421,10 +428,16 @@ export class PlaySim {
     }
     // 상담실
     if (k === 'sora' && this.near('counsel', 1) && this.counsel === 'none') {
-      this.counsel = 'waiting';
       this.done.reach_counsel = true;
       this.log('상담실 도착');
-      this.events.push({ type: 'counsel' });
+      if (this.clock >= COUNSEL_END) {
+        this.counsel = 'missed';
+        this.think('상담 시간이 벌써 끝났어… 오늘은 이야기를 못 하겠네.', -8);
+        this.events.push({ type: 'info', text: '상담 시간(16:00~16:30)이 이미 끝났어요.' });
+      } else {
+        this.counsel = 'waiting';
+        this.events.push({ type: 'counsel' });
+      }
     }
     // 정류장 도착
     const atStop = this.near(this.stopId, 0.5);
@@ -454,12 +467,14 @@ export class PlaySim {
     const depart = this.busMin + 1;
     if (this.busState === 'coming' && this.clock >= arrive) {
       this.busState = 'atStop';
+      this.log(this.counseling ? '상담 중 막차 도착' : `막차가 ${this.stopPlace.name}에 도착`);
       this.events.push({ type: 'busArrive' });
     }
     if (this.busState === 'atStop') {
-      if (this.near(this.stopId, 0.8)) { this.board(); return; }
+      if (!this.counseling && this.near(this.stopId, 0.8)) { this.board(); return; }
       if (this.clock >= depart) {
         this.busState = 'gone';
+        this.log('막차 출발');
         this.events.push({ type: 'busGone' });
         this.onBusMissed();
       }
@@ -494,16 +509,38 @@ export class PlaySim {
     }
   }
 
+  onBusMissedFinal() {
+    this.log('상담 시간이 끝남');
+    this.log('귀가할 교통수단을 이용하지 못함');
+    this.think('상담도 못 받고 버스도 놓쳤어…', -10);
+    this.finish(false, 'missed', '상담 시간 안에 상담실에 가지 못했고, 집에 갈 막차도 이용하지 못했어요.');
+  }
+
   onBusMissed() {
-    if (this.outcome) return;
+    if (this.outcome || this.boarded) return;
     const k = this.roleKey;
+    if (k === 'sora' && this.counseling) {
+      // 상담은 계속돼요. 귀가 판정은 상담이 끝난 뒤에
+      this.barrier('상담실', '상담 시간(16:30까지)과 막차 시간이 겹쳐 둘 다 누릴 수 없음', -10, 'time');
+      return;
+    }
+    if (k === 'sora' && ['none', 'waiting'].includes(this.counsel) && this.clock < COUNSEL_END) {
+      // 막차는 떠났지만 상담은 아직 받을 수 있어요
+      if (this.once('busGoneBeforeCounsel')) {
+        this.barrier(this.stopPlace.name, `막차(${fmt(this.busMin)})가 이미 떠남`, -10, 'time');
+        this.think('막차가 벌써 떠났어… 그래도 상담은 받으러 가야지.', -6);
+        this.events.push({ type: 'info', text: '막차는 떠났지만 상담(16:30까지)은 아직 받을 수 있어요.' });
+      }
+      return;
+    }
     this.barrier(this.stopPlace.name, `막차(${fmt(this.busMin)})가 이미 떠남`, -14, 'time');
-    this.log(`막차(${fmt(this.busMin)}) 놓침`);
     if (k === 'sora') {
+      this.log('귀가할 교통수단을 이용하지 못함');
       this.think('또 뛰었는데… 기록엔 탑승 0명이겠지.', -10);
-      const why = this.counsel === 'done' ? '상담을 끝까지 받았더니 막차를 놓쳤어요.' : '막차를 놓쳤어요.';
+      const why = this.counsel === 'done' ? '상담은 끝까지 받았지만, 집에 갈 막차를 이용하지 못했어요.' : '집에 갈 막차를 이용하지 못했어요.';
       this.finish(false, 'missed', why);
     } else if (k === 'junho') {
+      this.log('보건지소에 갈 버스를 이용하지 못함');
       this.think('버스가 떠났어… 오늘 진료는 못 받겠다.', -10);
       this.finish(false, 'missed', '계단을 피해 멀리 돌아가는 사이 버스가 떠나 보건지소에 가지 못했어요.');
     } else {
@@ -512,25 +549,43 @@ export class PlaySim {
     }
   }
 
-  // 상담 선택: 'wait' | 'full' | 'early'
+  // 상담 선택: 'full'(16:30까지) | 'early'(16:12에 멈춤) | 'now'(지금 바로 멈춤)
+  // 상담과 버스는 따로 진행돼요. 상담 중에 막차가 떠나도 상담은 끝까지 하고, 끝난 뒤 귀가 여부를 판정해요.
+  counselOptions() {
+    if (this.roleKey !== 'sora' || this.counsel !== 'waiting') return [];
+    const t = this.clock;
+    if (t >= COUNSEL_END) return [];
+    const o = ['full'];
+    if (t < COUNSEL_EARLY) o.push('early');
+    else o.push('now');
+    return o;
+  }
   counselAction(kind) {
-    if (this.roleKey !== 'sora' || this.counsel !== 'waiting') return;
+    if (this.roleKey !== 'sora' || this.counsel !== 'waiting' || this.outcome) return;
+    if (!this.counselOptions().includes(kind)) return;
+    if (this.clock < COUNSEL_START) { this.log('상담 시작 기다림'); this.skipTo(COUNSEL_START); }
+    if (this.outcome) return;
+    this.log(this.clock > COUNSEL_START + 5 ? '상담 시작(늦게 시작)' : '상담 시작');
+    this.counseling = true;
     if (kind === 'full') {
-      if (this.clock < 16 * 60) this.skipTo(16 * 60);
       this.think('버스 시간이 자꾸 생각나… 그래도 끝까지 이야기하자.', -4);
-      this.skipTo(16 * 60 + 30);
+      this.skipTo(COUNSEL_END);
+      this.counseling = false;
       this.counsel = 'done';
       this.done.counsel = true;
-      this.log('상담 16:30까지 끝까지 받음');
-      this.think('오늘은 하고 싶은 말을 다 했어. 이제 막차!', 12);
-    } else if (kind === 'early') {
-      if (this.clock < 16 * 60) this.skipTo(16 * 60);
-      this.skipTo(Math.max(this.clock, 16 * 60 + 12));
+      this.log('상담 완료');
+      this.think('오늘은 하고 싶은 말을 다 했어.', 12);
+    } else {
+      const stopAt = kind === 'early' ? COUNSEL_EARLY : this.clock;
+      this.skipTo(stopAt);
+      this.counseling = false;
       this.counsel = 'partial';
-      this.log('상담 중간에 멈추고 출발');
-      this.barrier('상담실', '막차 시간 때문에 상담을 16:12에 중단해야 했음', -10, 'time');
+      this.log(`상담을 중간에 멈추고 출발`);
+      this.barrier('상담실', `막차 시간 때문에 상담을 ${fmt(this.clock)}에 중단해야 했음`, -10, 'time');
       this.think('선생님께 죄송하다고 하고 뛰어나왔어…', -4);
     }
+    // 상담이 끝났을 때 막차가 이미 떠났다면 귀가 판정
+    if (!this.outcome && this.busState === 'gone' && !this.boarded) this.onBusMissed();
   }
 
   // 시간 건너뛰기(대기). 버스 도착 등 사건은 그대로 처리됨
@@ -588,9 +643,27 @@ export class PlaySim {
       distance: Math.round(this.distance),
       mood: this.mood,
       emotion: emotionOf(this.mood),
-      picks: [...this.picks]
+      picks: [...this.picks],
+      goals: this.goalStates()
     };
     this.events.push({ type: 'end' });
+  }
+
+  // 주민이 누리고 싶었던 것(목표)별 달성 여부
+  goalStates() {
+    const k = this.roleKey;
+    if (k === 'sora') return [
+      { text: '상담을 끝까지 받기', ok: this.counsel === 'done', part: this.counsel === 'partial' },
+      { text: '버스를 타고 집에 가기', ok: !!this.boarded }
+    ];
+    if (k === 'oksun') return [
+      { text: '더위를 피할 쉼터에 도착하기', ok: !!this.done.arrive_cool },
+      { text: '쓰러지지 않고 안전하게 이동하기', ok: this.heat < 100 }
+    ];
+    return [
+      { text: '보호자와 함께 정류장까지 가기', ok: !!this.done.reach_stop || !!this.boarded },
+      { text: '버스를 타고 보건지소 진료 받기', ok: !!this.boarded }
+    ];
   }
 
   questState() {

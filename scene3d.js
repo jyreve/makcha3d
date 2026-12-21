@@ -480,7 +480,13 @@ export function buildVillage(picks = []) {
   laneLab.position.set(30, 4.5, 30); g.add(laneLab);
 
   // 건물
-  for (const b of R.BUILDINGS) g.add(building(b));
+  g.userData.occluders = [];
+  const occ = (obj, x0, y0, z0, x1, y1, z1) => { obj.userData.occBox = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)); g.userData.occluders.push(obj); };
+  for (const b of R.BUILDINGS) {
+    const bo = building(b); g.add(bo);
+    const by = b.onPlateau ? R.PLATEAU.h : 0, top = by + b.h + Math.min(b.w, b.d) * 0.42 + 1.2;
+    occ(bo, b.x - b.w / 2 - 1, by, b.z - b.d / 2 - 1, b.x + b.w / 2 + 1, top, b.z + b.d / 2 + 1);
+  }
   // 문
   g.add(door(-44, -9, 0, 3));
   g.add(door(-30, -21.5, 0, 2.4, 0xd96b88));
@@ -514,7 +520,7 @@ export function buildVillage(picks = []) {
   notice.position.set(-5, 3.6, 0.5); g.add(notice);
 
   // 나무
-  for (const [x, z] of R.BASE_TREES) g.add(tree(x, z, R.heightAt(x, z), 1));
+  for (const [x, z] of R.BASE_TREES) { const y = R.heightAt(x, z); const t = tree(x, z, y, 1); g.add(t); occ(t, x - 2.6, y + 1.5, z - 2.6, x + 2.6, y + 6.5, z + 2.6); }
   if (has('shade')) {
     for (const [x, z] of R.SHADE_TREES) {
       const t = tree(x, z, R.heightAt(x, z), 1.25, 0x5faa5a);
@@ -533,10 +539,12 @@ export function buildVillage(picks = []) {
     d.rotation.x = -Math.PI / 2; d.position.set(x, 0.03, z); g.add(d);
   }
   const heatSign = (x, z, y = 0) => {
+    const sg = new THREE.Group();
     const s = makeLabel('🔥 폭염경보 35°C\n야외활동 자제 · 물 자주 마시기', { size: 34, scale: 0.021, bg: 'rgba(40,20,20,0.92)', fg: '#ffb04a', border: '#ff5a36' });
-    s.position.set(x, y + 5.2, z); g.add(s);
+    s.position.set(x, y + 5.2, z); sg.add(s);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 4, 8), makeMat(0x777777));
-    pole.position.set(x, y + 2, z); g.add(pole);
+    pole.position.set(x, y + 2, z); sg.add(pole);
+    g.add(sg); occ(sg, x - 3, y + 0.5, z - 1.5, x + 3, y + 6.8, z + 1.5);
   };
   heatSign(-8, -1); heatSign(-36, 4); heatSign(48, 26);
   // 빈 안내판(쉼터 위치 안내 없음)
@@ -897,4 +905,43 @@ export function buildCar(color = 0xe05a4a) {
     w.rotation.x = Math.PI / 2; w.position.set(x, 0.45, z); g.add(w);
   }
   return addShadow(g);
+}
+
+// ───────── 캐릭터 가림 방지: 카메라와 캐릭터 사이 물체를 반투명하게 ─────────
+// 재질을 공유하는 다른 물체까지 투명해지지 않도록, 가리는 물체만 재질을 복제해서 써요.
+const _ray = new THREE.Ray(), _hit = new THREE.Vector3(), _tgt = new THREE.Vector3();
+function setFade(obj, f) {
+  obj.traverse(m => {
+    if (!m.material || m.userData.noFade) return;
+    if (f >= 0.999) {
+      if (m.userData.origMat) { m.material.dispose(); m.material = m.userData.origMat; delete m.userData.origMat; }
+      return;
+    }
+    if (!m.userData.origMat) {
+      m.userData.origMat = m.material;
+      m.material = m.material.clone();
+      m.material.transparent = true;
+      m.material.depthWrite = false;
+    }
+    m.material.opacity = (m.userData.origMat.opacity ?? 1) * f;
+  });
+}
+export function updateOcclusion(camera, world, target, dt) {
+  const list = world?.children?.[0]?.userData?.occluders;
+  if (!list) return;
+  _tgt.set(target.x, target.y + 1.6, target.z);
+  _ray.origin.copy(camera.position);
+  _ray.direction.copy(_tgt).sub(camera.position);
+  const dist = _ray.direction.length();
+  _ray.direction.normalize();
+  for (const o of list) {
+    const hit = _ray.intersectBox(o.userData.occBox, _hit);
+    const blocking = !!hit && camera.position.distanceTo(_hit) < dist - 1.2 && !o.userData.occBox.containsPoint(_tgt);
+    const goal = blocking ? 0.25 : 1;
+    const cur = o.userData.fade ?? 1;
+    if (Math.abs(cur - goal) < 0.01) continue;
+    const next = cur + (goal - cur) * Math.min(1, dt * 8);
+    o.userData.fade = Math.abs(next - goal) < 0.02 ? goal : next;
+    setFade(o, o.userData.fade);
+  }
 }

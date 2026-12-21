@@ -264,3 +264,31 @@ export const ZONE_QUESTS = [
 ];
 // 낱말 카드 6장을 모으면 완성되는 문장 ({키} 자리에 카드가 들어가요)
 export const ZQ_SENTENCE = '건강권은 {누구나 차별 없이} {몸과 마음 모두} 건강하게 살 권리예요. 그래서 {깨끗한 환경에서}, {일하는 곳에서도} 안전해야 하고, 필요한 건강 자원을 {가까운 곳에서} {불편 없이} 이용할 수 있어야 해요.';
+
+// ───────── 주민 이야기가 끝난 뒤의 새 탐정 임무 (주민별) ─────────
+// check(nb): 이미 한 활동은 자동으로 완료돼요
+const talked = (nb, id) => !!nb.talked?.[id];
+const photoOf = (nb, id) => id in (nb.tags || {});
+export const FREE_TASKS = {
+  sora: { title: '소라가 막차를 이용하지 못한 이유를 조사하세요', tasks: [
+    { text: '상담실 운영 시간 조사하기 (상담 선생님)', check: nb => talked(nb, 'counselor') || 'counselor' in (nb.res || {}) || 'r_counsel' in (nb.res || {}) },
+    { text: '버스 시간표 조사하기 (정류장 시간표·버스 기사님)', check: nb => photoOf(nb, 'timetable') || talked(nb, 'driver') },
+    { text: '장벽 증거 사진 촬영하기', check: nb => Object.keys(nb.tags || {}).length >= 1 },
+    { text: '관련 건강권 근거(법전 페이지) 모으기', check: nb => Object.keys(nb.laws || {}).length >= 1 },
+    { text: '마을 개선 방안 찾기 (마을 이장님과 이야기)', check: nb => talked(nb, 'chief') }
+  ] },
+  oksun: { title: '옥순 할머니가 더위를 피하기 어려웠던 이유를 조사하세요', tasks: [
+    { text: '그늘 없는 길 조사하기 (햇볕길 사진)', check: nb => photoOf(nb, 'lane') },
+    { text: '마을회관이 닫힌 이유 알아보기 (회관·이장님)', check: nb => photoOf(nb, 'hall') || talked(nb, 'chief') },
+    { text: '무더위쉼터 위치 확인하기', check: nb => 'r_shelter' in (nb.res || {}) },
+    { text: '관련 건강권 근거(법전 페이지) 모으기', check: nb => Object.keys(nb.laws || {}).length >= 1 },
+    { text: '집으로 찾아오는 건강 자원 알아보기 (방문 간호사)', check: nb => talked(nb, 'visitnurse') || 'visitnurse' in (nb.res || {}) }
+  ] },
+  junho: { title: '준호가 보건지소에 가기 어려웠던 이유를 조사하세요', tasks: [
+    { text: '계단 장벽 기록하기 (계단길 사진)', check: nb => photoOf(nb, 'stairs') },
+    { text: '정류장 위치와 버스 시간 조사하기', check: nb => photoOf(nb, 'farstop') || photoOf(nb, 'timetable') || talked(nb, 'driver') },
+    { text: '보건지소 이용 방법 알아보기 (보건지소·방문 간호사)', check: nb => 'r_clinic' in (nb.res || {}) || talked(nb, 'visitnurse') },
+    { text: '관련 건강권 근거(법전 페이지) 모으기', check: nb => Object.keys(nb.laws || {}).length >= 1 },
+    { text: '마을 개선 방안 찾기 (마을 이장님과 이야기)', check: nb => talked(nb, 'chief') }
+  ] }
+};

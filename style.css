@@ -343,3 +343,12 @@ body { font-size: 17px; }
   .role-card { display: flex; } .rc-art { height: auto; width: 140px; flex: none; }
   .policy-toggles { grid-template-columns: 1fr; }
 }
+
+#questList li.sub { font-weight: 900; color: #5b6470; margin-top: 4px; }
+#questList li.sub.ft { color: #2f6fae; }
+#questList li.res { list-style: none; padding-left: 0; }
+#questList li.res::before { display: none; }
+#questList li.res.no { color: #b8463c; } #questList li.res.ok { color: #2e8a55; }
+#questList li.sub::before { content: ''; }
+#questList li.res { font-size: 0.92em; padding: 1px 0; }
+#questBox { max-height: calc(100vh - 345px); overflow-y: auto; overscroll-behavior: contain; }
