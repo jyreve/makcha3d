@@ -6,7 +6,7 @@
       "$code": {
         ".read": true,
         ".write": "newData.exists()",
-        "photos": { "$seat": { ".validate": "newData.val() == null || newData.val().length <= 4" } }
+        "photos": { "$seat": { ".validate": "!newData.child('4').exists()" } }
       }
     }
   }
