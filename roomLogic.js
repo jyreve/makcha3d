@@ -1,6 +1,6 @@
 // 막차가 떠나기 전에 3D — 수업 방 규칙 (교실 서버 server.mjs와 같은 규칙을 브라우저에서 실행)
 // Firebase 온라인 모드에서 사용해요. 방 데이터는 순수 객체(JSON)로만 다뤄요.
-import { PHASE_IDS, POLICY_IDS } from './gameData.js';
+import { PHASE_IDS, POLICY_IDS, BUDGET, planCost } from './gameData.js';
 import { QUESTIONS, LAWS, OWNERS, TAG_IDS, RESOURCES, CASE_IDS, ZONE_QUESTS } from './content.js';
 const ZQ_IDS = ZONE_QUESTS.map(q => q.id);
 const LAW_IDS = LAWS.map(l => l.id);
@@ -18,6 +18,7 @@ function validatePlan(data) {
   if (!Array.isArray(c) || c.length !== 2 || new Set(c).size !== 2 || c.some(x => !POLICY_IDS.includes(x))) {
     fail('서로 다른 조건 두 가지를 골라 주세요.');
   }
+  if (planCost(c) > BUDGET) fail(`예산(${BUDGET}코인)을 넘었어요. 다른 조합을 골라 주세요.`);
   const reason = sanitizeText(data.reason, 240);
   if (!reason) fail('누구의 어떤 장벽을 줄이려는지 한 문장으로 적어 주세요.');
   return { choices: [...c], reason };
@@ -56,18 +57,17 @@ function deriveVotePlans(room) {
 }
 
 function computeReplayMap(room) {
+  // 다른 모둠의 마을을 체험: 자기 모둠은 배정하지 않고, 개선안을 낸 모둠이 고르게(가능하면 한 번씩) 평가받게 해요
   const G = room.groups;
-  const submitted = [...Array(G).keys()].filter(g => !!room.plans[g]);
+  const sub = [...Array(G).keys()].filter(g => !!room.plans[g]);
   const map = {};
   for (let g = 0; g < G; g++) {
-    // g → 다음 모둠(제출한 모둠 중 가장 가까운 다음 번호)
-    let target = (g + 1) % G;
-    for (let k = 1; k <= G; k++) {
-      const cand = (g + k) % G;
-      if (room.plans[cand] && cand !== g) { target = cand; break; }
-    }
-    if (!submitted.length) target = (g + 1) % G;
-    map[g] = target;
+    if (sub.length < 2) { map[g] = sub.length === 1 && sub[0] !== g ? sub[0] : (g + 1) % G; continue; }
+    if (sub.length === G) { map[g] = (g + 1) % G; continue; }
+    const k = g % sub.length;
+    let t = sub[(k + 1) % sub.length];
+    if (t === g) t = sub[(k + 2) % sub.length];
+    map[g] = t;
   }
   return map;
 }
@@ -106,7 +106,7 @@ function feedbackFor(room, targetGroup) {
     const seat = Number(s);
     if ((res.targetGroup ?? room.replayMap[groupOf(seat)]) === targetGroup) {
       list.push({ seat, testerGroup: groupOf(seat), role: seat % 3, arrived: res.arrived, status: res.status,
-        headline: res.headline, changedOne: res.changedOne || '', remainingBarrier: res.remainingBarrier || '' });
+        headline: res.headline, changedOne: res.changedOne || '', remainingBarrier: res.remainingBarrier || '', bestPolicy: res.bestPolicy || '', morePolicy: res.morePolicy || '' });
     }
   }
   return list.sort((a, b) => a.role - b.role);
@@ -120,7 +120,7 @@ function view(room, member, teacher) {
   const base = { code: room.code, phase: room.phase, groups: room.groups, count: Object.keys(room.members).length,
     pilotDecision: room.pilotDecision || null, classTally: tally(room.classVotes),
     question: qs.length ? qs[(room.qIdx[room.phase] || 0) % qs.length] : '', qNum: (room.qIdx[room.phase] || 0) % Math.max(1, qs.length) + 1, qTotal: qs.length,
-    photoSig, slogans, req: room.req || null };
+    photoSig, slogans, req: room.req || null, timer: room.timer || null, now: Date.now() };
   if (teacher) {
     const groupTallies = {};
     for (let g = 0; g < room.groups; g++) groupTallies[g] = tally(room.votes, groupSeats(room, g));
@@ -165,7 +165,7 @@ export function normalizeRoom(r) {
   r.results.first = o(r.results.first); r.results.replay = o(r.results.replay);
   r.cards = o(r.cards); r.votes = o(r.votes); r.classVotes = o(r.classVotes); r.groupReason = o(r.groupReason);
   r.progress = o(r.progress); r.slogans = o(r.slogans); r.steps = o(r.steps); r.qIdx = o(r.qIdx);
-  r.groupLaws = o(r.groupLaws); r.groupOwners = o(r.groupOwners); r.proposals = o(r.proposals); r.req = r.req || null;
+  r.groupLaws = o(r.groupLaws); r.groupOwners = o(r.groupOwners); r.proposals = o(r.proposals); r.req = r.req || null; r.timer = r.timer || null;
   r.pilotDecision = r.pilotDecision || null;
   // 배열이 객체로 돌아오는 경우 정리
   for (const k of ['votes', 'classVotes', 'groupLaws', 'groupOwners']) for (const s of Object.keys(r[k])) r[k][s] = Object.values(r[k][s] || {});
@@ -247,6 +247,10 @@ export function applyAction(room, data, aux) {
         room.replayMap = computeReplayMap(room);
       }
       room.phase = PHASE_IDS[Math.min(idx + 1, PHASE_IDS.length - 1)];
+    }
+    if (data.action === 'timer') { // 교사: 토의 시간 (0이면 끄기)
+      const min = Math.max(0, Math.min(30, Number(data.minutes) || 0));
+      room.timer = min ? { endAt: Date.now() + min * 60000, minutes: min, label: sanitizeText(data.label, 40) || '모둠 토의' } : null;
     }
     if (data.action === 'setReq') { // 교사: 필수 미션 수량 정하기
       const n = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Number.isFinite(+v) ? Math.round(+v) : d));
@@ -336,6 +340,8 @@ export function applyAction(room, data, aux) {
         if (!changedOne || !remainingBarrier) fail('‘달라진 점 하나’와 ‘아직 남은 장벽 하나’를 모두 적어 주세요.');
         rec.changedOne = changedOne;
         rec.remainingBarrier = remainingBarrier;
+        rec.bestPolicy = POLICY_IDS.includes(data.bestPolicy) ? data.bestPolicy : '';
+        rec.morePolicy = sanitizeText(data.morePolicy, 180);
         rec.targetGroup = room.replayMap[group] ?? ((group + 1) % room.groups);
         const slogan = sanitizeText(data.slogan, 80);
         if (slogan) { rec.slogan = slogan; room.slogans[member.seat] = slogan; }

@@ -26,5 +26,30 @@ ok(sv.req?.photos === 3, '학생에게 필수 미션 설정 전달');
 threw = false;
 try { L.applyAction(room, { action: 'setReq', req: {} }, { keyHash: 'h1' }); } catch { threw = true; }
 ok(room.req.photos === 3, '학생은 필수 미션 설정 불가');
+// 다른 모둠 마을 배정
+const mk = (G, subs) => { const r = L.normalizeRoom(L.newRoom('M' + G, 'T', G)); for (const g of subs) r.plans[g] = { choices: ['late', 'hall'], reason: 'x' }; r.phase = 'council'; L.applyAction(r, { action: 'next', force: true }, { keyHash: 'T' }); return r.replayMap; };
+for (const G of [2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+  const all = [...Array(G).keys()];
+  const m = mk(G, all);
+  ok(all.every(g => m[g] !== g), `${G}모둠 전원 제출: 자기 모둠 배정 없음`);
+  ok(new Set(Object.values(m)).size === G, `${G}모둠 전원 제출: 모두 한 번씩 평가`);
+  if (G >= 3) {
+    const part = all.filter(g => g % 2 === 0 || g === 1);
+    const m2 = mk(G, part);
+    ok(all.every(g => m2[g] !== g), `${G}모둠 일부 제출: 자기 모둠 배정 없음`);
+    ok(Object.values(m2).every(t => part.includes(t)), `${G}모둠 일부 제출: 제출한 모둠만 평가 대상`);
+    const cnt = {}; for (const t of Object.values(m2)) cnt[t] = (cnt[t] || 0) + 1;
+    ok(Math.max(...Object.values(cnt)) - Math.min(...part.map(g => cnt[g] || 0)) <= 2, `${G}모둠 일부 제출: 고르게 배정`);
+  }
+}
+// 예산
+threw = false;
+try { L.applyAction(room, { action: 'plan', choices: ['late', 'stop', 'hall'], reason: 'x' }, { keyHash: 'h1' }); } catch { threw = true; }
+ok(threw, '세 가지 이상/예산 초과 거절');
+// 토의 타이머
+const tv2 = L.applyAction(room, { action: 'timer', minutes: 5 }, { keyHash: 'TEACH' });
+ok(tv2.timer && tv2.timer.endAt > Date.now() + 4 * 60000, '토의 타이머 설정');
+L.applyAction(room, { action: 'timer', minutes: 0 }, { keyHash: 'TEACH' });
+ok(room.timer === null, '토의 타이머 끄기');
 console.log(`통과 ${pass} · 실패 ${failN}`);
 process.exit(failN ? 1 : 0);

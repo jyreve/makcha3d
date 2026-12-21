@@ -5,7 +5,7 @@ import {
 } from './scene3d.js';
 import * as A from './assets.js';
 import { buildCharacter, buildNPC } from './characters.js';
-import { PHASES, POLICIES, POLICY_IDS, ROLES, NOTICE_BANNER } from './gameData.js';
+import { PHASES, POLICIES, POLICY_IDS, ROLES, NOTICE_BANNER, BUDGET, POLICY_COST, POLICY_HELPS, POLICY_CONSIDER, planCost } from './gameData.js';
 import * as R from './rules.js';
 import { groundMap } from './world.js';
 import { paintedScene } from './scenes.js';
@@ -146,8 +146,8 @@ function renderPracticeSetup() {
     const p = POLICIES[id];
     const ic = { late: '🕓', stop: '🚏', hall: '🏛️', shade: '🌳' }[id] || '🛠️';
     const on = S.practice.picks.includes(id);
-    return `<button class="pol ${on ? 'on' : ''}" style="--c:${p.badgeColor}" data-pol="${id}"><span class="pic">${ic}</span><span class="ptx">${esc(p.label)}<small>${esc(p.effect)}</small></span><span class="sw ${on ? 'on' : ''}"></span></button>`;
-  }).join('');
+    return `<button class="pol ${on ? 'on' : ''}" style="--c:${p.badgeColor}" data-pol="${id}"><span class="pic">${ic}</span><span class="ptx">${esc(p.label)} <em class="cost">💰${POLICY_COST[id]}</em><small>${esc(p.effect)}</small></span><span class="sw ${on ? 'on' : ''}"></span></button>`;
+  }).join('') + (() => { const u = planCost(S.practice.picks); return `<div class="pbud">💰 예산 ${BUDGET}코인 중 <b>${u}</b> 사용 · 남은 예산 <b class="${u > BUDGET ? 'neg' : ''}">${BUDGET - u}</b>${u > BUDGET ? ' — ⚠️ 주민회의에서는 예산을 넘을 수 없어요 (연습이라 체험은 가능)' : ''} <small>게임용 가상 수치</small></div>`; })();
 }
 $('roleCards').addEventListener('click', e => {
   const c = e.target.closest('[data-role]');
@@ -1838,8 +1838,10 @@ function showResult() {
     const remain = o.barriers.map(b => `${b.place}: ${b.text}`);
     html += `<label class="f">✅ 달라진 점 하나</label><div class="chips" id="chA">${changes.map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
       <input class="field" id="changed" maxlength="160" placeholder="이 마을에서 무엇이 달라졌나요?">
-      <label class="f">🚧 아직 남은 장벽 하나</label><div class="chips" id="chB">${[...remain, '내 주민에게는 남은 장벽이 없었어요'].map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
+      <label class="f">🚧 여전히 해결되지 않은 문제</label><div class="chips" id="chB">${[...remain, '내 주민에게는 남은 장벽이 없었어요'].map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
       <input class="field" id="remain" maxlength="160" placeholder="여전히 어려운 점은 무엇인가요?">
+      <label class="f">🏆 가장 효과적이었던 정책</label><div class="chips" id="chBest">${ctx.picks.map(p => `<span class="chip" data-best="${p}" style="--c:${POLICIES[p].badgeColor}">${esc(POLICIES[p].short)}</span>`).join('')}</div>
+      <label class="f">➕ 추가로 제안하고 싶은 정책 (선택)</label><input class="field" id="more" maxlength="160" placeholder="예: 정류장에 그늘막도 함께 설치하기">
       <label class="f">📣 ⑤ 대중에게 알리기 — 캠페인 한 줄 문구</label>
       <input class="field" id="slogan" maxlength="70" placeholder="예: 막차 20분이 누군가의 진료를 지켜요!">
       <p><button class="btn primary" id="submit">${ctx.target + 1}모둠에 피드백 보내기</button></p>`;
@@ -1852,12 +1854,13 @@ function showResult() {
   openModal(html, m => {
     m.querySelectorAll('#chA .chip').forEach(c => c.onclick = () => { m.querySelector('#changed').value = c.textContent; });
     m.querySelectorAll('#chB .chip').forEach(c => c.onclick = () => { m.querySelector('#remain').value = c.textContent; });
+    m.querySelectorAll('[data-best]').forEach(c => c.onclick = () => { m.querySelectorAll('[data-best]').forEach(x => x.classList.toggle('on', x === c)); m.dataset.best = c.dataset.best; });
     const sub = m.querySelector('#submit');
     if (sub) sub.onclick = async () => {
       const payload = { action: 'result', code: S.net.code, key: S.net.key, round: ctx.kind, arrived: o.arrived, status: o.status,
         headline: o.headline, resource: o.resource, barrierPlace: o.barrierPlace, reason: o.reason, barriers: o.barriers,
         emotion: o.emotion, endClock: R.fmt(o.endClock), note: m.querySelector('#note')?.value || '' };
-      if (ctx.kind === 'replay') { payload.changedOne = m.querySelector('#changed').value; payload.remainingBarrier = m.querySelector('#remain').value; payload.slogan = m.querySelector('#slogan').value; }
+      if (ctx.kind === 'replay') { payload.changedOne = m.querySelector('#changed').value; payload.remainingBarrier = m.querySelector('#remain').value; payload.slogan = m.querySelector('#slogan').value; payload.bestPolicy = m.dataset.best || ''; payload.morePolicy = m.querySelector('#more').value; }
       S.nb.story = o.status; saveNb();
       try {
         sub.disabled = true;
@@ -2092,11 +2095,11 @@ function renderHallSheet(force) {
   const sheet = $('hallSheet');
   if (!force && sheet.contains(document.activeElement)) return; // 입력 중이면 다시 그리지 않음
   const v = S.view || {};
-  const sig = JSON.stringify([h.kind, h.myVotes, v.groupReason, v.groupTally, v.classTally, v.pilotDecision, v.groupFirstResults && Object.keys(v.groupFirstResults), v.receivedFeedback?.length, v.allPlans && Object.keys(v.allPlans), v.card ? 1 : 0, v.groupLaws, v.groupOwners, v.question, h.stepNext, v.slogans?.length, v.stepsDone]);
+  const sig = JSON.stringify([v.ownPlan, v.timer, h.kind, h.myVotes, v.groupReason, v.groupTally, v.classTally, v.pilotDecision, v.groupFirstResults && Object.keys(v.groupFirstResults), v.receivedFeedback?.length, v.allPlans && Object.keys(v.allPlans), v.card ? 1 : 0, v.groupLaws, v.groupOwners, v.question, h.stepNext, v.slogans?.length, v.stepsDone]);
   if (!force && sig === h.sig) return;
   h.sig = sig;
   const voteChips = POLICY_IDS.map(id => `<span class="chip ${h.myVotes.includes(id) ? 'on' : ''}" style="--c:${POLICIES[id].badgeColor}" data-vote="${id}">${esc(POLICIES[id].short)}</span>`).join('');
-  let html = v.question && h.kind !== 'practice' ? `<div class="qline">💬 ${esc(v.question)}</div>` : '';
+  let html = (v.question && h.kind !== 'practice' ? `<div class="qline">💬 ${esc(v.question)}</div>` : '') + `<div id="ctimerBox">${timerHtml(v)}</div>`;
   if (h.kind === 'lobby') {
     const r = ROLES[v.role ?? 0];
     html += `<b>🏛️ 대회의장에서 기다리는 중</b><div class="mini">내 역할: ${esc(r.name)} — ${esc(r.story)}<br>모둠 친구를 찾아 인사해 보세요! 선생님이 시작하면 마을로 이동해요.</div>`;
@@ -2109,7 +2112,9 @@ function renderHallSheet(force) {
       <ul class="mini" style="padding-left:16px;margin:4px 0">${firsts}</ul>
       <div class="mini">부스에 걸어가서 투표하거나 아래에서 골라요 (내 표 ${h.myVotes.length}/2)</div>
       <div class="chips">${voteChips}</div>
-      <div class="mini">지금 우리 모둠 결정: <b>${top.map(p => esc(POLICIES[p].short)).join(' + ') || '아직 없음'}</b></div>
+      <div class="mini">지금 우리 모둠 투표 1·2위: <b>${top.map(p => esc(POLICIES[p].short)).join(' + ') || '아직 없음'}</b></div>
+      ${budgetPanel(top)}
+      <div class="sheet-row"><button class="btn gold" id="planBtn">✅ 모둠 결정 확정하기</button>${v.ownPlan ? `<span class="mini">제출됨: ${v.ownPlan.choices.map(c => esc(POLICIES[c].short)).join(' + ')}</span>` : ''}</div>
       <div class="sheet-row"><input id="reasonIn" maxlength="200" placeholder="근거 한 문장: 누구의 어떤 장벽을 줄이나요?" value="${esc(v.groupReason || '')}"><button class="btn mint" id="reasonBtn">저장</button></div>
       <div class="mini" style="margin-top:6px">📜 근거 법 조항 (2개까지, 모둠 공동)</div>
       <div class="chips">${LAWS.map(l => `<span class="chip ${gl.includes(l.id) ? 'on' : ''}" style="--c:#7b6fd0" data-law="${l.id}">${esc(l.src)}</span>`).join('')}</div>
@@ -2157,12 +2162,77 @@ function renderHallSheet(force) {
     try { S.view = await api({ action: 'reason', code: S.net.code, key: S.net.key, text: sheet.querySelector('#reasonIn').value }); toast('근거를 저장했어요.', 'good'); renderHallSheet(true); }
     catch (e) { toast(e.message, 'barrier'); }
   };
+  const plb = sheet.querySelector('#planBtn');
+  if (plb) plb.onclick = openPlanConfirm;
   const pw = sheet.querySelector('#pilotWalk');
   if (pw) pw.onclick = () => startVillage(v.role, v.pilotDecision.choices, { kind: 'pilot' });
   const cb = sheet.querySelector('#cardBtn');
   if (cb) cb.onclick = openCardForm;
   const pr = sheet.querySelector('#practiceWalk');
   if (pr) pr.onclick = () => startVillage(S.practice.role, h.myVotes, { kind: 'practice' });
+}
+// ───────── 5-1 예산 패널 (게임용 가상 수치) ─────────
+function budgetPanel(list) {
+  const used = planCost(list), left = BUDGET - used;
+  const helped = [...new Set(list.flatMap(p => POLICY_HELPS[p]))];
+  const notChosen = POLICY_IDS.filter(p => !list.includes(p));
+  const missed = [...new Set(notChosen.flatMap(p => POLICY_HELPS[p]))].filter(x => !helped.includes(x));
+  return `<div class="budget">
+    <div class="bud-top"><b>💰 모둠 예산</b> <span class="coin">${BUDGET}코인</span> <small>(게임용 가상 수치 · 실제 정책 비용이 아니에요)</small></div>
+    <div class="bud-bar"><i style="width:${Math.min(100, used / BUDGET * 100)}%"></i></div>
+    <div class="bud-nums">쓴 예산 <b>${used}</b> · 남은 예산 <b class="${left < 0 ? 'neg' : ''}">${left}</b>코인 ${left < 0 ? '⚠️ 예산 초과!' : ''}</div>
+    <div class="bud-cost">${POLICY_IDS.map(p => `<span class="${list.includes(p) ? 'on' : ''}">${esc(POLICIES[p].short)} <b>${POLICY_COST[p]}</b></span>`).join('')}</div>
+    ${list.length ? `<div class="bud-who">🙋 도움을 받을 주민: <b>${helped.map(esc).join(', ')}</b></div>
+    ${missed.length ? `<div class="bud-who miss">🤔 이번 선택으로 도움을 받기 어려운 주민: <b>${missed.map(esc).join(', ')}</b></div>` : ''}
+    <details><summary>⚖️ 추가로 생각해 볼 문제</summary><ul>${list.map(p => `<li><b>${esc(POLICIES[p].short)}</b> — ${esc(POLICY_CONSIDER[p])}</li>`).join('')}</ul></details>` : '<div class="mini">정책을 고르면 도움 받을 주민과 남은 예산이 보여요. 네 가지를 모두 하려면 155코인이 필요해요.</div>'}
+  </div>`;
+}
+function openPlanConfirm() {
+  const v = S.view || {}, h = S.hall;
+  const list = topTwoLocal(v.groupTally);
+  const own = v.ownPlan;
+  openModal(`<h2>✅ 모둠 결정 확정하기</h2>
+    <p class="hint">모둠 대표가 친구들과 이야기를 나눈 뒤 눌러요. 선생님이 고정하기 전까지는 다시 바꿀 수 있어요.</p>
+    <div class="chips" id="pcChips">${POLICY_IDS.map(id => `<span class="chip ${list.includes(id) ? 'on' : ''}" style="--c:${POLICIES[id].badgeColor}" data-pc="${id}">${esc(POLICIES[id].short)} · ${POLICY_COST[id]}코인</span>`).join('')}</div>
+    <div id="pcBud">${budgetPanel(list)}</div>
+    <label class="f">📝 이 조합을 고른 이유 (누구의 어떤 장벽을 줄이나요?)</label>
+    <input class="field" id="pcReason" maxlength="200" value="${esc(own?.reason || v.groupReason || '')}" placeholder="예: 가장 큰 어려움을 겪은 준호와 옥순 할머니를 먼저 돕기 위해">
+    <p class="row-sm"><button class="btn primary" id="pcGo">이대로 확정</button><button class="btn ghost" id="pcX">취소</button></p>`, m => {
+    let sel = [...list];
+    const upd = () => { m.querySelectorAll('[data-pc]').forEach(c => c.classList.toggle('on', sel.includes(c.dataset.pc))); m.querySelector('#pcBud').innerHTML = budgetPanel(sel); };
+    m.querySelectorAll('[data-pc]').forEach(c => c.onclick = () => {
+      const id = c.dataset.pc;
+      if (sel.includes(id)) sel = sel.filter(x => x !== id);
+      else if (sel.length >= 2) { toast('정책은 두 가지까지 고를 수 있어요'); return; }
+      else if (planCost([...sel, id]) > BUDGET) { toast(`예산(${BUDGET}코인)을 넘어요`, 'barrier'); return; }
+      else sel.push(id);
+      upd();
+    });
+    m.querySelector('#pcX').onclick = closeModal;
+    m.querySelector('#pcGo').onclick = () => {
+      const reason = m.querySelector('#pcReason').value.trim();
+      if (sel.length !== 2) { toast('서로 다른 정책 두 가지를 골라 주세요', 'barrier'); return; }
+      if (!reason) { toast('고른 이유를 한 문장으로 적어 주세요', 'barrier'); return; }
+      openModal(`<h2>정말 확정할까요?</h2><p><b>${sel.map(p => esc(POLICIES[p].short)).join(' + ')}</b> · ${planCost(sel)}코인 (남은 예산 ${BUDGET - planCost(sel)}코인)</p><p>“${esc(reason)}”</p>
+        <p class="row-sm"><button class="btn primary" id="ok2">네, 확정해요</button><button class="btn ghost" id="no2">다시 고를래요</button></p>`, mm => {
+        mm.querySelector('#no2').onclick = openPlanConfirm;
+        mm.querySelector('#ok2').onclick = async () => {
+          try { S.view = await api({ action: 'plan', code: S.net.code, key: S.net.key, choices: sel, reason }); closeModal(); toast('✅ 모둠 결정을 제출했어요! 선생님 화면에 보여요', 'good'); renderHallSheet(true); }
+          catch (e) { toast(e.message, 'barrier'); }
+        };
+      });
+    };
+  });
+}
+setInterval(() => {
+  const v = S.view; if (!v?.timer) return;
+  const box = document.getElementById('ctimerBox'); if (box) box.innerHTML = timerHtml(v);
+  const tb = document.getElementById('tTimer'); if (tb) tb.innerHTML = timerHtml(v);
+}, 1000);
+function timerHtml(v) {
+  const t = v?.timer; if (!t) return '';
+  const left = Math.max(0, Math.round((t.endAt - (Date.now() - (S.clockSkew || 0))) / 1000));
+  return `<div class="ctimer ${left < 30 ? 'urgent' : ''}">⏱️ ${esc(t.label)} <b>${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</b>${left === 0 ? ' · 시간 끝!' : ''}</div>`;
 }
 function topTwoLocal(t) {
   if (!t) return [];
@@ -2625,7 +2695,7 @@ function renderTeacher(v) {
           <select data-pg="${g}" data-i="0">${POLICY_IDS.map(p => `<option value="${p}">${esc(POLICIES[p].short)}</option>`).join('')}</select>
           <select data-pg="${g}" data-i="1">${POLICY_IDS.map((p, i) => `<option value="${p}" ${i === 1 ? 'selected' : ''}>${esc(POLICIES[p].short)}</option>`).join('')}</select>
           <input class="field" data-pr="${g}" placeholder="근거 한 문장"><button class="btn ghost" data-proxy="${g}">저장</button></details>` : ''}
-        ${['final', 'school'].includes(v.phase) ? `<div class="mini" style="margin-top:6px"><b>받은 피드백</b>${(v.feedback?.[g] || []).map(f => `<div>${ROLE_EMOJI[f.role]} ✅ ${esc(f.changedOne)} / 🚧 ${esc(f.remainingBarrier)}</div>`).join('') || ' 없음'}</div>` : ''}
+        ${['final', 'school'].includes(v.phase) ? `<div class="mini" style="margin-top:6px"><b>받은 피드백</b>${(v.feedback?.[g] || []).map(f => `<div>${ROLE_EMOJI[f.role]} ${f.testerGroup + 1}모둠 체험 · ✅ ${esc(f.changedOne)} / 🚧 ${esc(f.remainingBarrier)}${f.bestPolicy ? ` / 🏆 ${esc(POLICIES[f.bestPolicy]?.short || '')}` : ''}${f.morePolicy ? ` / ➕ ${esc(f.morePolicy)}` : ''}</div>`).join('') || ' 없음'}</div>` : ''}
       </div>`;
     }
     html += '</div></div>';
@@ -2673,11 +2743,17 @@ function renderTeacher(v) {
   }
   const rq = { photos: 2, laws: 1, cases: 1, proposal: true, ...(v.req || {}) };
   const num = (id, val, max) => `<select id="${id}">${[...Array(max + 1).keys()].map(n => `<option ${n === val ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
-  html = `<div class="t-sec"><h3>⭐ 필수 미션 정하기 <small>(45분 수업에 맞게 조절 · 나머지는 도전 미션)</small></h3><div class="t-card req-set">
+  const steps9 = ['주민 이야기 체험', '모둠 내 증거 공유', '대면 주민회의', '정책 우선순위 토의', '모둠 대표 정책 선택', '선택 이유 작성', '교사 화면 결과 확인', '바뀐 마을 다시 체험', '결과 비교·생각 나누기'];
+  const tmr = `<div class="t-sec"><h3>⏱️ 토의 시간 <small>(학생 회의장 화면에 함께 보여요)</small></h3><div class="t-card req-set">
+    ${[2, 3, 5, 7, 10].map(n => `<button class="btn soft sm" data-timer="${n}">${n}분</button>`).join('')}<button class="btn ghost sm" data-timer="0">끄기</button>
+    <span id="tTimer">${timerHtml(v) || '<span class="mini">타이머 꺼짐</span>'}</span></div>
+    ${v.phase === 'council' ? `<div class="t-card steps9">${steps9.map((t, i) => `<span>${i + 1}. ${t}</span>`).join('')}</div>` : ''}</div>`;
+  html = tmr + `<div class="t-sec"><h3>⭐ 필수 미션 정하기 <small>(45분 수업에 맞게 조절 · 나머지는 도전 미션)</small></h3><div class="t-card req-set">
     <label>📸 증거 사진 ${num('rqP', rq.photos, 3)}장</label><label>📜 건강권 근거 ${num('rqL', rq.laws, 6)}개</label><label>⚖️ 침해 사건 ${num('rqC', rq.cases, 3)}개</label>
     <label><input type="checkbox" id="rqProp" ${rq.proposal ? 'checked' : ''}> 📝 개선 제안서</label><button class="btn soft" id="rqGo">적용</button>
     <span class="mini">기본값: 사진 2 · 근거 1 · 사건 1 · 제안서 (주민 이야기는 항상 필수)</span></div></div>` + html;
   $('tBody').innerHTML = html;
+  $('tBody').querySelectorAll('[data-timer]').forEach(b => b.onclick = () => teacherAct({ action: 'timer', minutes: Number(b.dataset.timer), label: v.phase === 'council' ? '모둠 토의' : '활동 시간' }));
   $('rqGo').onclick = () => teacherAct({ action: 'setReq', req: { photos: +$('rqP').value, laws: +$('rqL').value, cases: +$('rqC').value, proposal: $('rqProp').checked } });
   $('tBody').querySelectorAll('[data-print-prop]').forEach(b => b.onclick = () => {
     const seat = b.dataset.printProp, p = v.proposals[seat];

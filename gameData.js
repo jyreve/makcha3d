@@ -938,3 +938,20 @@ export function applyPlayAction(session, actionId) {
 
   return next;
 }
+
+// ───────── 5-1 주민회의 예산 (게임용 가상 수치 · 실제 정책 비용 아님) ─────────
+export const BUDGET = 100;
+export const POLICY_COST = { late: 40, stop: 50, hall: 30, shade: 35 };
+export const POLICY_HELPS = {
+  late: ['소라(방과 후 상담 학생)', '늦게 끝나는 학생·주민'],
+  stop: ['준호(휠체어 이용)', '무릎이 아픈 어르신·유모차'],
+  hall: ['옥순 할머니', '집에 냉방이 어려운 어르신'],
+  shade: ['옥순 할머니', '햇볕길을 걷는 모든 주민']
+};
+export const POLICY_CONSIDER = {
+  late: '운전기사 근무 시간과 운영비가 늘어요. 정류장까지 가는 길의 계단 문제는 그대로예요.',
+  stop: '새 정류장이 학교에서는 더 멀어질 수 있어요. 막차 시간은 그대로예요.',
+  hall: '회관을 관리할 사람과 전기료가 필요해요. 회관까지 가는 길의 더위는 그대로예요.',
+  shade: '나무가 자라고 그늘이 충분해지기까지 시간이 걸려요. 쉼터가 없는 문제는 남아요.'
+};
+export function planCost(list = []) { return list.reduce((a, p) => a + (POLICY_COST[p] || 0), 0); }
