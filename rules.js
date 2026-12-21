@@ -689,7 +689,7 @@ function pfGrid() {
   _pfCache.set('g', g);
   return g;
 }
-export function findPath(x0, z0, x1, z1, roleKey = 'free') {
+export function findPath(x0, z0, x1, z1, roleKey = 'free', picks = []) {
   const g = pfGrid(), { nx, nz, open, h } = g;
   const ci = x => Math.max(0, Math.min(nx - 1, Math.round((x - WORLD.minX) / PF_CELL)));
   const cj = z => Math.max(0, Math.min(nz - 1, Math.round((z - WORLD.minZ) / PF_CELL)));
@@ -728,6 +728,7 @@ export function findPath(x0, z0, x1, z1, roleKey = 'free') {
       if (roleKey === 'junho' && st && !onStairs(x, z)) continue;
       let cost = c * PF_CELL;
       if (st) cost *= roleKey === 'oksun' ? 6 : 2;
+      if (roleKey === 'oksun') cost *= isShaded(xn, zn, picks) ? 0.6 : 1.5; // 할머니: 그늘길을 더 좋아해요
       const ng = gS[k] + cost;
       if (ng < gS[n]) { gS[n] = ng; from[n] = k; push(n, ng + Math.hypot(a - ti, b - tj) * PF_CELL); }
     }
@@ -739,4 +740,49 @@ export function findPath(x0, z0, x1, z1, roleKey = 'free') {
   let len = 0;
   for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
   return { pts, len };
+}
+
+// ───────── 엔딩용 가상 시뮬레이션: 주민이 실제 길로 '최선을 다해' 걸었을 때의 결과 ─────────
+// 게임 판정(PlaySim)을 그대로 써서, 화면의 엔딩·한 달 후 결과가 실제 판정과 어긋나지 않게 해요.
+function walkTo(s, x, z, r, maxSec = 600) {
+  const path = findPath(s.x, s.z, x, z, s.roleKey, s.picks);
+  if (!path) return false;
+  const dt = 0.1;
+  let i = 1, t = 0;
+  while (!s.outcome && t < maxSec) {
+    if (Math.hypot(s.x - x, s.z - z) <= r) return true;
+    const [px, pz] = path.pts[Math.min(i, path.pts.length - 1)];
+    let dx = px - s.x, dz = pz - s.z;
+    const L = Math.hypot(dx, dz);
+    if (L < 0.8 && i < path.pts.length - 1) { i++; continue; }
+    if (L < 0.01) { dx = x - s.x; dz = z - s.z; }
+    const l2 = Math.hypot(dx, dz) || 1;
+    const bx = s.x, bz = s.z;
+    s.step(dt, { x: dx / l2, z: dz / l2 });
+    if (s.roleKey === 'oksun' && s.benchNearby() && s.heat > 50) s.restOnBench();
+    if (Math.hypot(s.x - bx, s.z - bz) < 1e-4 && !s.counseling) { // 막혔으면 다음 점으로
+      i++; if (i >= path.pts.length) return false;
+    }
+    t += dt;
+  }
+  return Math.hypot(s.x - x, s.z - z) <= r;
+}
+export function autoRun(roleIndex, picks = []) {
+  const s = new PlaySim(roleIndex, picks);
+  const k = s.roleKey;
+  const goStop = () => { const sp = s.stopPlace; if (walkTo(s, sp.x, sp.z, sp.r * 0.4)) { if (s.canWaitForBus()) s.waitForBus(); s.advance(0.5); } };
+  if (k === 'sora') {
+    const c = PLACES.counsel;
+    walkTo(s, c.x, c.z, c.r * 0.6);
+    if (!s.outcome && s.counselOptions().includes('full')) s.counselAction('full');
+    if (!s.outcome) goStop();
+  } else if (k === 'oksun') {
+    const t = picks.includes('hall') ? PLACES.hall : PLACES.shelter;
+    walkTo(s, t.x, t.z, t.r * 0.6, 900);
+  } else {
+    goStop();
+  }
+  let guard = 0;
+  while (!s.outcome && guard++ < 400) s.advance(0.5);
+  return { role: k, goals: s.outcome ? s.outcome.goals : s.goalStates(), status: s.outcome?.status, barriers: s.barriers.map(b => ({ place: b.place, text: b.text, tag: b.tag })), boarded: !!s.boarded, trail: s.trail.map(t => t.text) };
 }

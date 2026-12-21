@@ -50,3 +50,13 @@ export function cicada(on) {
   const burst = () => { for (let i = 0; i < 3; i++) noise(i * 0.35, 0.3, 0.05, 4200 + Math.random() * 600, 8); };
   burst(); amb = setInterval(burst, 1200);
 }
+// 따뜻한 배경음(엔딩) — 부드러운 화음 반복
+let mus = null;
+export function warmMusic(on) {
+  if (!on) { if (mus) { clearInterval(mus); mus = null; } return; }
+  const c = ac(); if (!c || mus) return;
+  const prog = [[262, 330, 392], [220, 277, 330], [175, 220, 262], [196, 247, 294]];
+  let i = 0;
+  const play = () => { const ch = prog[i++ % prog.length]; ch.forEach((f, k) => tone(f, k * 0.18, 1.8, 'sine', 0.06)); tone(ch[2] * 2, 0.6, 0.9, 'triangle', 0.035); };
+  play(); mus = setInterval(play, 2000);
+}

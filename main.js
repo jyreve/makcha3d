@@ -11,7 +11,8 @@ import { groundMap } from './world.js';
 import { paintedScene } from './scenes.js';
 import * as NET from './net.js';
 import { openProposal, proposalHTML, printProposal } from './proposal.js';
-import { sfx, cicada, muted, setMuted } from './sound.js';
+import { sfx, cicada, muted, setMuted, warmMusic } from './sound.js';
+import { playEnding, computeEnding, openReport } from './ending.js';
 import {
   GAME_TITLE, TAGS, TAG_IDS, LAWS, RESOURCES, VILLAGERS, CASES, CASE_IDS, ROAD_ZONE, photoSpots, PHOTO_GOAL, RES_GOAL,
   OWNERS, STEPS6, PHASE_INFO, RIGHTS, ZONE_QUESTS, ZQ_SENTENCE, FREE_TASKS
@@ -570,8 +571,11 @@ function updateCine(dt) {
   else if (t < 17) { once('nhide', () => $('cineNotice').classList.add('hidden')); cap(t < 14.6 ? '' : '앗, 버스가…!'); if (t > 14.6) once('bus', () => sfx('bus')); }
   else if (t < 19.5) { cap(''); once('quote', () => { const q = $('cineQuote'); q.querySelector('.qimg').innerHTML = portrait(0, 'sad'); q.querySelector('p').textContent = NOTICE_BANNER.quote.replace(/ — 소라$/, ''); q.classList.remove('hidden'); sfx('sad'); }); }
   else if (t < 20.3) { once('dark', () => { $('cineQuote').classList.add('hidden'); $('cineDark').querySelector('p').innerHTML = ''; $('cineDark').classList.remove('hidden'); cicada(false); }); }
-  else if (t < 22.8) once('q2', () => { $('cineDark').querySelector('p').innerHTML = '정말 이 마을에는<br>버스가 필요한 사람이 없었던 걸까요?'; });
-  else if (t < 25.5) once('title', () => { $('cineDark').classList.add('hidden'); $('cineTitle').classList.remove('hidden'); $('cine').classList.add('rewind'); sfx('rewind'); });
+  else if (t < 22.8) once('q2', () => {
+    const mont = ['2', '3', '4'].map(k => A.url(`opening/${k}.png`)).filter(Boolean);
+    $('cineDark').querySelector('p').innerHTML = (mont.length ? `<span class="mont">${mont.map(u => `<img src="${u}" alt="">`).join('')}</span>` : '') + '정말 이 마을에는<br>버스가 필요한 사람이 없었던 걸까요?';
+  });
+  else if (t < 25.5) once('title', () => { $('cineDark').classList.add('hidden'); const u = A.url('opening/5.png'); $('cineTitle').style.backgroundImage = u ? `radial-gradient(circle, rgba(255,214,120,.25), rgba(0,0,0,.6)), url('${u}')` : ''; $('cineTitle').classList.remove('hidden'); $('cine').classList.add('rewind'); sfx('rewind'); });
   else endOpening();
   tickWorld(dt);
 }
@@ -712,7 +716,7 @@ function updateGuide(dt, force) {
   if (g.path) { let m = 1e9; for (const [x, z] of g.path.pts) { const d = Math.hypot(x - sim.x, z - sim.z); if (d < m) m = d; } off = m; }
   if (force || key !== g.key || (g.t <= 0 && off > 5) || g.t < -4) {
     g.key = key; g.t = 1.2;
-    g.path = R.findPath(sim.x, sim.z, tgt.x, tgt.z, guideRoleKey());
+    g.path = R.findPath(sim.x, sim.z, tgt.x, tgt.z, guideRoleKey(), sim.picks);
     drawGuideDots();
   }
   // 정보 상자
@@ -1639,9 +1643,10 @@ function openNotebook(tab = 'law') {
       ${!(id in nb.cases) && nb.later?.[id] && S.sim ? `<button class="btn soft" data-opencase="${id}">📱 지금 확인하기</button>` : ''}</div>`).join('');
   }
   openModal(`<h2>📓 탐정 노트</h2><div class="nbtabs">${tabs.map(([k, l]) => `<button class="chip ${k === tab ? 'on' : ''}" style="--c:#ff7468" data-tab="${k}">${l}</button>`).join('')}</div>
-    <div class="nbbody">${body}</div><p class="row-sm"><button class="btn gold" id="nbProp">📝 건강권 제안서${nb.proposal?.saved ? ' (저장됨)' : ''}</button><button class="btn primary" id="ok">닫기</button></p>`, m => {
+    <div class="nbbody">${body}</div><p class="row-sm"><button class="btn gold" id="nbProp">📝 건강권 제안서${nb.proposal?.saved ? ' (저장됨)' : ''}</button><button class="btn soft" id="nbRep">📄 학습 리포트</button><button class="btn primary" id="ok">닫기</button></p>`, m => {
     m.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openNotebook(b.dataset.tab));
     m.querySelector('#nbProp').onclick = () => startProposal();
+    m.querySelector('#nbRep').onclick = () => startReport();
     m.querySelector('#ok').onclick = closeModal;
   });
 }
@@ -1849,7 +1854,8 @@ function showResult() {
     const inClass = S.net && !S.net.teacher;
     html += `<p class="row-sm res-btns"><button class="btn mint" id="explore">🔍 추가 증거 수집하기</button><button class="btn soft" id="seeTrail">🗺️ 이동 기록 확인하기</button>
       ${inClass ? '<button class="btn gold" id="backClass">🏘️ 마을 개선하기 (수업으로)</button>' : '<button class="btn gold" id="change">🏘️ 마을 개선하기</button>'}
-      <button class="btn primary" id="again">🔁 다시 체험하기</button></p>`;
+      <button class="btn primary" id="again">🔁 다시 체험하기</button>
+      ${['practice', 'pilot'].includes(ctx.kind) ? `<button class="btn soft" id="endingBtn">🎬 ${ctx.picks.length ? '이 조건의 엔딩 보기' : '엔딩 보기'}</button>` : ''}<button class="btn ghost" id="reportBtn">📄 학습 리포트</button></p>`;
   }
   openModal(html, m => {
     m.querySelectorAll('#chA .chip').forEach(c => c.onclick = () => { m.querySelector('#changed').value = c.textContent; });
@@ -1868,12 +1874,17 @@ function showResult() {
         S.view = v;
         if (ctx.kind === 'first') { continueExplore(); toast('제출 완료! 남은 탐정 미션을 모아 보세요 🔍', 'good'); return; }
         openModal(`<h2>제출 완료! 🎉</h2><p>피드백과 캠페인 문구를 보냈어요. 선생님이 다음 단계를 열 때까지 마을을 더 둘러봐도 돼요.</p>
-          <button class="btn mint" id="explore">🔍 계속 탐사하기</button> <button class="btn ghost" id="close">닫기</button>`, mm => {
+          <button class="btn mint" id="explore">🔍 계속 탐사하기</button> <button class="btn soft" id="endB">🎬 이 마을의 엔딩 보기</button> <button class="btn ghost" id="close">닫기</button>`, mm => {
+          mm.querySelector('#endB').onclick = () => { closeModal(); startEnding(ctx.picks); };
           mm.querySelector('#explore').onclick = continueExplore;
           mm.querySelector('#close').onclick = continueExplore;
         });
       } catch (e) { sub.disabled = false; toast(e.message, 'barrier'); }
     };
+    const eb = m.querySelector('#endingBtn');
+    if (eb) eb.onclick = () => { closeModal(); startEnding(ctx.picks); };
+    const rpb = m.querySelector('#reportBtn');
+    if (rpb) rpb.onclick = () => startReport(ctx.picks);
     const stb = m.querySelector('#seeTrail');
     if (stb) stb.onclick = () => { const d = m.querySelector('#trailBox'); d.open = true; d.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
     const again = m.querySelector('#again');
@@ -2132,7 +2143,7 @@ function renderHallSheet(force) {
       <details><summary>모둠별 개선안</summary><ul class="mini" style="padding-left:16px">${Object.entries(plans).map(([g, p]) => `<li><b>${+g + 1}모둠</b>: ${p.choices.map(c => esc(POLICIES[c].short)).join(' + ')} — ${esc(p.reason)}</li>`).join('') || '<li>없음</li>'}</ul></details>
       <details><summary>📣 친구들의 캠페인 문구 (${sl.length})</summary><ul class="mini" style="padding-left:16px">${sl.map(x => `<li>${x.group + 1}모둠: “${esc(x.text)}”</li>`).join('') || '<li>아직 없음</li>'}</ul></details>
       <details><summary>우리 모둠 마을을 체험한 친구들의 피드백 (${fb.length})</summary><ul class="mini" style="padding-left:16px">${fb.map(f => `<li>${ROLE_EMOJI[f.role]} ${f.testerGroup + 1}모둠 ${esc(ROLES[f.role].name)}: ✅ ${esc(f.changedOne)} / 🚧 ${esc(f.remainingBarrier)}</li>`).join('') || '<li>아직 없음</li>'}</ul></details>
-      ${v.pilotDecision?.choices?.length ? `<div style="margin-top:6px">📌 학급 결정: <b>${v.pilotDecision.choices.map(c => esc(POLICIES[c].short)).join(' + ')}</b> <button class="btn primary" id="pilotWalk">결정안 마을 걸어 보기</button></div>` : '<div class="mini">선생님이 결정안을 정하면 그 마을을 직접 걸어 볼 수 있어요.</div>'}`;
+      ${v.pilotDecision?.choices?.length ? `<div style="margin-top:6px">📌 학급 결정: <b>${v.pilotDecision.choices.map(c => esc(POLICIES[c].short)).join(' + ')}</b> <button class="btn primary" id="pilotWalk">결정안 마을 걸어 보기</button> <button class="btn gold" id="pilotEnd">🎬 우리 학급 엔딩</button></div>` : '<div class="mini">선생님이 결정안을 정하면 그 마을을 직접 걸어 볼 수 있어요.</div>'}`;
   } else if (h.kind === 'school') {
     html += `<b>🏫 ⑥ 행동하기 · 정리와 제안</b><div class="mini">“건강권이란 ___”을 내 말로 정리하고, 우리 학교에서 이용하기 어려운 건강자원과 개선 제안을 카드로 적어요.</div>
       <button class="btn primary" id="cardBtn">${v.card ? '제안 카드 다시 쓰기' : '제안 카드 쓰기'}</button>`;
@@ -2164,6 +2175,8 @@ function renderHallSheet(force) {
   };
   const plb = sheet.querySelector('#planBtn');
   if (plb) plb.onclick = openPlanConfirm;
+  const pe = sheet.querySelector('#pilotEnd');
+  if (pe) pe.onclick = () => startEnding(v.pilotDecision.choices);
   const pw = sheet.querySelector('#pilotWalk');
   if (pw) pw.onclick = () => startVillage(v.role, v.pilotDecision.choices, { kind: 'pilot' });
   const cb = sheet.querySelector('#cardBtn');
@@ -2542,6 +2555,17 @@ $('tutSkip').onclick = hideTutorial;
 $('tourSkip').onclick = () => { if (S.tour) { S.tour.i = S.tour.list.length; endTour(); } };
 $('cmpBtn').onclick = toggleCompare;
 
+function startEnding(picks) {
+  S.modalOpen = true;
+  playEnding({ picks, A, sfx, warmMusic, nb: S.nb || (S.nb = loadNb()), saveNb, onReport: E => startReport(picks, E), onClose: () => { S.modalOpen = !$('modal').classList.contains('hidden'); } });
+}
+function startReport(picks, ending) {
+  if (!S.nb) S.nb = loadNb();
+  const pk = picks || S.ctx?.picks || S.view?.ownPlan?.choices || [];
+  openReport({ roleIdx: S.ctx?.roleIdx ?? S.view?.role ?? 0, outcome: S.lastOutcome || S.sim?.outcome, nb: S.nb, picks: pk,
+    reason: S.view?.ownPlan?.reason || S.view?.groupReason || '', ending: ending || (pk.length ? computeEnding(pk) : null), openModal, closeModal });
+  $('modalCard').classList.add('wide');
+}
 function startProposal() {
   if (!S.nb) S.nb = loadNb();
   const roleKey = S.sim?.roleKey || ['sora', 'oksun', 'junho'][S.ctx?.roleIdx ?? S.view?.role ?? 0];
