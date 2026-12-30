@@ -853,14 +853,46 @@ function makeBillboard(sh, height = 3.4, ringColor = '#ff7468') {
   const ring = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.25, 32), makeMat(ringColor, { emissive: ringColor, emissiveIntensity: 0.5 }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.05; g.add(ring);
   const mat = new THREE.SpriteMaterial({ map: sh.tex.front, transparent: true, alphaTest: 0.08 });
+  const walkU = addWalkShader(mat, sh.leg?.front ?? 0.16);
   const spr = new THREE.Sprite(mat);
   spr.center.set(0.5, 0.02);
   spr.scale.set(height * sh.aspect.front, height, 1);
   g.add(spr);
-  g.userData.bb = { spr, sh, height, dir: 'front' };
+  g.userData.bb = { spr, sh, height, dir: 'front', walkU, shadow };
   g.userData.baseRing = ring;
   g.userData.actor = spr;
   return g;
+}
+// ───────── 걷기 셰이더: 한 장짜리 그림에서 다리만 움직여요 ─────────
+// 앞·뒤 모습: 왼다리·오른다리를 번갈아 들어 올림 / 옆모습: 두 다리를 가위처럼 앞뒤로 벌림
+function addWalkShader(mat, leg) {
+  const u = { uPh: { value: 0 }, uAmp: { value: 0 }, uLeg: { value: leg }, uMode: { value: 0 }, uLift: { value: 0.11 }, uSwing: { value: 0.07 } };
+  mat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, u);
+    sh.fragmentShader = 'uniform float uPh, uAmp, uLeg, uMode, uLift, uSwing;\n' + sh.fragmentShader.replace('#include <map_fragment>', `
+#ifdef USE_MAP
+  vec2 wuv = vMapUv;
+  vec4 sampledDiffuseColor;
+  if (uAmp > 0.001 && wuv.y < uLeg) {
+    float k = clamp((uLeg - wuv.y) / uLeg, 0.0, 1.0);
+    if (uMode < 0.5) {
+      float s = sin(uPh);
+      float lift = mix(max(0.0, -s), max(0.0, s), step(wuv.x, 0.5)) * uAmp * uLift;
+      vec2 u2 = vec2(wuv.x, wuv.y - lift * k);
+      sampledDiffuseColor = u2.y < 0.0 ? vec4(0.0) : texture2D(map, u2);
+    } else {
+      float sw = sin(uPh) * uAmp * uSwing * k;
+      vec2 ua = vec2(wuv.x + sw, wuv.y), ub = vec2(wuv.x - sw, wuv.y);
+      vec4 ca = (ua.x < 0.0 || ua.x > 1.0) ? vec4(0.0) : texture2D(map, ua);
+      vec4 cb = (ub.x < 0.0 || ub.x > 1.0) ? vec4(0.0) : texture2D(map, ub);
+      sampledDiffuseColor = ca.a >= cb.a ? ca : cb;
+    }
+  } else sampledDiffuseColor = texture2D(map, wuv);
+  diffuseColor *= sampledDiffuseColor;
+#endif`);
+  };
+  mat.customProgramCacheKey = () => 'walk-v1';
+  return u;
 }
 export function makeAvatar(roleIndex, tag, groupIdx, scale = 2.1) {
   const root = new THREE.Group();
@@ -883,42 +915,93 @@ export function makeAvatar(roleIndex, tag, groupIdx, scale = 2.1) {
   root.userData.actor = ch.userData.actor;
   root.userData.limbs = ch.userData.limbs;
   root.userData.phase = Math.random() * 6;
+  root.userData.gait = roleIndex === 1 ? 'elder' : roleIndex === 2 ? 'wheel' : 'kid';
   return root;
 }
 
 const DIRS = ['front', 'right', 'back', 'left'];
+// 걸음걸이: 보폭(한 걸음에 가는 거리), 몸 흔들림, 통통 튀는 높이
+const GAITS = {
+  kid:   { stride: 1.9, tilt: 0.07, bob: 0.16, lift: 0.11, swing: 0.075, squash: 0.04 },
+  elder: { stride: 0.85, tilt: 0.10, bob: 0.05, lift: 0.06, swing: 0.045, squash: 0.02 },
+  wheel: { stride: 2.4, tilt: 0.02, bob: 0.025, lift: 0, swing: 0, squash: 0.01 },
+  adult: { stride: 1.6, tilt: 0.05, bob: 0.10, lift: 0.09, swing: 0.06, squash: 0.03 }
+};
+const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 export function animateAvatar(av, moving, dt) {
   const actor = av.userData.actor;
   if (!actor) return;
-  av.userData.phase += dt * (moving ? 9 : 2);
-  const ph = av.userData.phase;
-  const bb = av.userData.bb;
+  const U = av.userData;
+  const G = GAITS[U.gait || 'kid'];
+  dt = Math.min(dt, 0.1);
+  // 1) 이동 거리로 걸음 박자를 정해요 (발이 미끄러지지 않게)
+  const wp = av.getWorldPosition(_wp);
+  let dist = 0;
+  if (U.lastX != null) dist = Math.hypot(wp.x - U.lastX, wp.z - U.lastZ);
+  if (dist > 3) dist = 0; // 순간이동은 무시
+  U.lastX = wp.x; U.lastZ = wp.z;
+  const walking = moving && dist > 0.0005;
+  // 2) 걷기 정도를 부드럽게 올리고 내려요 (멈출 때 뚝 끊기지 않게)
+  U.amp = (U.amp || 0) + ((walking ? 1 : 0) - (U.amp || 0)) * (1 - Math.exp(-(walking ? 12 : 8) * dt));
+  if (walking) U.phase += dist / G.stride * Math.PI;
+  else U.phase += dt * 1.6 * (1 - U.amp); // 가만히 있을 때는 숨쉬기 박자
+  const ph = U.phase, amp = U.amp;
+  // 3) 몸 방향은 부드럽게 돌려요
+  const target = av.rotation.y;
+  if (U.yawVis == null) U.yawVis = target;
+  U.yawVis += angDiff(target, U.yawVis) * (1 - Math.exp(-14 * dt));
+  const bb = U.bb;
   if (bb) {
-    // 카메라 기준 방향으로 그림 고르기
-    let a = (av.rotation.y + (av.parent?.rotation?.y || 0)) - CAM.yaw;
+    // 카메라 기준 방향 그림 고르기 (경계에서 깜빡이지 않게 여유를 둠)
+    let a = (U.yawVis + (av.parent?.rotation?.y || 0)) - CAM.yaw;
     a = Math.atan2(Math.sin(a), Math.cos(a));
-    const idx = Math.round(a / (Math.PI / 2));
-    const dir = DIRS[((idx % 4) + 4) % 4];
-    if (dir !== bb.dir) {
-      bb.dir = dir;
-      bb.spr.material.map = bb.sh.tex[dir];
-      bb.spr.material.needsUpdate = true;
+    const curIdx = DIRS.indexOf(bb.dir);
+    const off = Math.abs(angDiff(a, curIdx * Math.PI / 2));
+    if (off > Math.PI / 4 + 0.18) {
+      const idx = Math.round(a / (Math.PI / 2));
+      const dir = DIRS[((idx % 4) + 4) % 4];
+      if (dir !== bb.dir) {
+        bb.dir = dir;
+        bb.spr.material.map = bb.sh.tex[dir];
+        bb.spr.material.needsUpdate = true;
+        bb.turn = 1; // 돌아설 때 살짝 좁아졌다 펴지기
+      }
     }
+    bb.turn = Math.max(0, (bb.turn || 0) - dt * 7);
+    const side = bb.dir === 'left' || bb.dir === 'right';
+    const w = bb.walkU;
+    if (w) {
+      w.uPh.value = ph; w.uAmp.value = amp;
+      w.uMode.value = side ? 1 : 0;
+      w.uLeg.value = bb.sh.leg ? (side ? bb.sh.leg.side : bb.sh.leg[bb.dir] ?? bb.sh.leg.front) : 0.16;
+      w.uLift.value = G.lift; w.uSwing.value = G.swing;
+    }
+    const step = Math.abs(Math.sin(ph));
+    const bob = amp * step * G.bob + (1 - amp) * Math.sin(ph) * 0.015;
+    const contact = amp * (1 - step); // 발이 땅에 닿는 순간
+    const squash = 1 - contact * G.squash + (1 - amp) * Math.sin(ph) * 0.006;
     const asp = bb.sh.aspect[bb.dir];
-    const bob = moving ? Math.abs(Math.sin(ph)) * 0.16 : Math.sin(ph) * 0.02;
-    const squash = moving ? 1 + Math.sin(ph * 2) * 0.03 : 1;
+    const turnW = 1 - Math.sin(bb.turn * Math.PI) * 0.18;
     bb.spr.position.y = bob;
-    bb.spr.scale.set(bb.height * asp / squash, bb.height * squash, 1);
+    bb.spr.scale.set(bb.height * asp * turnW / squash, bb.height * squash, 1);
+    // 걸음마다 좌우로 살짝 흔들리기(옆모습은 앞으로 기울기)
+    const lean = side ? (bb.dir === 'right' ? -1 : 1) * amp * 0.06 : 0;
+    bb.spr.material.rotation = Math.sin(ph) * G.tilt * amp + lean;
+    if (bb.shadow) { const sc = 1 - bob * 0.9; bb.shadow.scale.set(sc, sc, sc); }
     return;
   }
-  actor.position.y = moving ? Math.abs(Math.sin(ph)) * 0.04 : 0;
-  const L = av.userData.limbs;
+  // 그림이 없을 때(3D 기본 캐릭터)
+  av.rotation.y = U.yawVis;
+  actor.position.y = amp * Math.abs(Math.sin(ph)) * 0.05;
+  const L = U.limbs;
   if (L && L.legL) {
-    const sw = moving ? Math.sin(ph) * 0.55 : 0;
+    const sw = Math.sin(ph) * 0.6 * amp;
     L.legL.rotation.x = sw; L.legR.rotation.x = -sw;
     if (L.armL && !L.armL.userData.fixed) { L.armL.rotation.x = -sw * 0.8; L.armR.rotation.x = sw * 0.8; }
   }
+  actor.rotation.z = Math.sin(ph) * 0.04 * amp;
 }
+const _wp = new THREE.Vector3();
 
 export function makeEmoteSprite(emoji) {
   return makeLabel(emoji, { size: 64, scale: 0.022, bg: 'rgba(255,255,255,0.95)', depthTest: false, renderOrder: 10 });
@@ -1001,7 +1084,7 @@ export function buildCar(color = 0xe05a4a) {
 
 // ───────── 캐릭터 가림 방지: 카메라와 캐릭터 사이 물체를 반투명하게 ─────────
 // 재질을 공유하는 다른 물체까지 투명해지지 않도록, 가리는 물체만 재질을 복제해서 써요.
-const _ray = new THREE.Ray(), _hit = new THREE.Vector3(), _tgt = new THREE.Vector3();
+const _ray = new THREE.Ray(), _hit = new THREE.Vector3(), _tgt = new THREE.Vector3(), _inner = new THREE.Box3();
 function setFade(obj, f) {
   obj.traverse(m => {
     if (!m.material || m.userData.noFade) return;
@@ -1027,8 +1110,12 @@ export function updateOcclusion(camera, world, target, dt) {
   const dist = _ray.direction.length();
   _ray.direction.normalize();
   for (const o of list) {
-    const hit = _ray.intersectBox(o.userData.occBox, _hit);
-    const blocking = !!hit && camera.position.distanceTo(_hit) < dist - 1.2 && !o.userData.occBox.containsPoint(_tgt);
+    const box = o.userData.occBox;
+    const camIn = box.containsPoint(camera.position); // 카메라가 건물·나무 안에 들어간 경우도 투명하게
+    const hit = !camIn && _ray.intersectBox(box, _hit);
+    // 캐릭터가 벽에 바짝 붙어도 가려지면 투명하게 (여유 1m를 뺀 실제 크기로 판단)
+    _inner.copy(box).expandByScalar(-1.05);
+    const blocking = (camIn || (!!hit && camera.position.distanceTo(_hit) < dist - 0.6)) && !_inner.containsPoint(_tgt);
     const goal = blocking ? 0.25 : 1;
     const cur = o.userData.fade ?? 1;
     if (Math.abs(cur - goal) < 0.01) continue;

@@ -405,6 +405,7 @@ function goHome() {
 function clearWorld() {
   stage.setContent(null);
   S.sim = null; S.me = null; S.bus = null; S.beacon = null; S.hall = null; S.world = null; S.leaveT = -1; S.ended = false;
+  S.mode = 'idle'; // 마을을 떠나면 마을 단축키(M·N·G)가 동작하지 않게
   S.npcs = []; S.scrolls = []; S.marks = []; S.spots = []; S.car = null; S.snsAt = 0; S.near = null; S.nearSpot = null; S.nearKey = ''; S.mates = null;
   S.zqs = []; S.runId = (S.runId || 0) + 1; S.lastSceneClose = 0;
   S.emoState = null; S.emoOverride = null; S.emoSprite = null;
@@ -412,6 +413,7 @@ function clearWorld() {
   S.guide = null; $('guideBox').classList.add('hidden'); $('guideArrow').classList.add('hidden');
   S.tutOn = false; S.tutPending = false; $('tutorial').classList.add('hidden'); clearTimeout(S.tutTimer);
   if (S.cine) { S.cine = null; cicada(false); $('cine').classList.add('hidden'); }
+  S.camShot = null; S.shake = null; $('shotSkip').classList.add('hidden'); stage.camera.fov = 50; stage.camera.updateProjectionMatrix();
   S.tour = null; S.cmp = null; $('tourSkip').classList.add('hidden'); $('cmpBtn').classList.add('hidden'); $('cmpBtn').classList.remove('on'); $('cmpBtn').innerHTML = '🔄 바뀌기 전과 비교';
   $('bubble').classList.add('hidden');
   $('heatFx').classList.add('hidden');
@@ -453,10 +455,11 @@ function startVillage(roleIdx, picks, ctx) {
   S.snsAt = !('sns' in S.nb.cases) && ['first', 'practice', 'retry'].includes(ctx.kind) ? performance.now() + 70000 : 0;
   $('heatFx').classList.remove('hidden');
   S.cam.yaw = roleIdx === 0 ? 0.5 : -0.4;
-  S.cam.dist = 30; S.cam.height = 20; setZoom(1);
+  S.cam.dist = 30; S.cam.height = 20; setZoom(1, true);
   S.zonesSeen = new Set(); S.zoneT = 0;
   S.tutPending = ctx.kind !== 'replay'; S.tutAt = performance.now() + 1500;
-  S.cam.x = S.sim.x; S.cam.z = S.sim.z; S.cam.y = 0;
+  setZoom(1, true);
+  camSnap(S.sim.x, S.sim.z);
   showHud('village');
   const r = ROLES[roleIdx];
   $('ccName').textContent = r.name;
@@ -476,6 +479,7 @@ function startVillage(roleIdx, picks, ctx) {
   $('cmpBtn').classList.toggle('hidden', !S.sim.picks.length);
 }
 // ───────── 4-2 감정 변화: 표정·머리 위 이모지·짧은 혼잣말 (플레이를 멈추지 않아요) ─────────
+function shakeCam(amp = 0.35, dur = 0.3) { if (!reduceMotion()) S.shake = { amp, dur, t: dur }; }
 function feel(id, emo, emoji, text, sound) {
   const E = S.emoState || (S.emoState = { once: {} });
   if (E.once[id]) return;
@@ -515,7 +519,7 @@ function updateEmotion(dt) {
   }
   if (k === 'junho') {
     const blocked = sim.flags.stairsBlocked || sim.barriers.some(b => /계단/.test(b.place + b.text));
-    if (blocked) { feel('stairs', 'worried', '😳', '계단이네… 휠체어로는 못 내려가.', 'thud'); E.detour = (E.detour || 0) + (sim.moving ? dt : 0); }
+    if (blocked) { if (!S.emoState?.once?.stairs) shakeCam(0.3, 0.3); feel('stairs', 'worried', '😳', '계단이네… 휠체어로는 못 내려가.', 'thud'); E.detour = (E.detour || 0) + (sim.moving ? dt : 0); }
     if (blocked && E.detour > 20 && !sim.done.reach_stop) feel('detour', 'worried', '😟', '다른 길이 있을까…?');
     if (sim.done.reach_stop) feel('reach', 'happy', '😄', '여기는 갈 수 있어! 정류장 도착!', 'joy');
   }
@@ -686,7 +690,7 @@ function updateVillage(dt) {
   const sim = S.sim;
   if (S.tutPending && performance.now() > S.tutAt && performance.now() - (S.lastSceneClose || 0) > 700 && $('vn').classList.contains('hidden') && !S.modalOpen) showTutorial();
   if (S.tour) { updateTour(dt); tickWorld(dt); S.hudT -= dt; if (S.hudT <= 0) { S.hudT = 0.3; renderHud(); } drawMinimap(); return; }
-  const paused = S.modalOpen || S.leaveT >= 0 || S.tutOn || !!S.cmp || (S.classPaused && S.net && !S.net.teacher);
+  const paused = S.modalOpen || S.leaveT >= 0 || S.tutOn || !!S.cmp || !!S.camShot || (S.classPaused && S.net && !S.net.teacher);
   if (!paused && (!sim.outcome || sim.freeRoam)) sim.step(dt, moveVector());
   // 이벤트
   for (const e of sim.events.splice(0)) handleSimEvent(e);
@@ -733,7 +737,7 @@ function updateVillage(dt) {
   }
   // 카메라
   const follow = S.leaveT >= 0 && pose.visible ? { x: pose.x, y: 0, z: pose.z } : { x: sim.x, y: sim.y, z: sim.z };
-  followCam(follow, dt);
+  villageCam(dt, follow, sim.moving && !paused);
   // HUD
   S.hudT -= dt;
   if (S.hudT <= 0) { S.hudT = 0.2; renderHud(); }
@@ -868,7 +872,11 @@ function handleSimEvent(e) {
   else if (e.type === 'barrier') { toast(`🚧 어려움 발견 · ${e.place}: ${e.text}`, 'barrier'); renderQuest(); }
   else if (e.type === 'info') toast(e.text);
   else if (e.type === 'counsel') openCounsel();
-  else if (e.type === 'busArrive') { toast('🚌 막차가 정류장에 도착했어요! 1분 뒤 떠나요.', 'good'); sfx('bus'); }
+  else if (e.type === 'busArrive') {
+    toast('🚌 막차가 정류장에 도착했어요! 1분 뒤 떠나요.', 'good'); sfx('bus');
+    const st = S.sim.stopPlace;
+    if (!S.modalOpen && Math.hypot(S.sim.x - st.x, S.sim.z - st.z) > 30) startCamShot(st.x, st.z, '🚌 막차가 정류장에 왔어요!');
+  }
   else if (e.type === 'busGone') toast('🚌 막차가 떠났어요…', 'barrier');
   else if (e.type === 'end') {
     renderQuest();
@@ -2374,21 +2382,103 @@ function openCardForm() {
 }
 
 // ───────── 카메라·미니맵 ─────────
-function followCam(t, dt, dist = S.cam.dist, height = S.cam.height) {
-  const k = Math.min(1, dt * 5);
+function followCam(t, dt, dist = S.cam.dist, height = S.cam.height, speed = 5) {
+  const k = 1 - Math.exp(-speed * dt); // 기기 속도와 상관없이 같은 느낌
   S.cam.x += (t.x - S.cam.x) * k; S.cam.y += (t.y - S.cam.y) * k; S.cam.z += (t.z - S.cam.z) * k;
+  if (S.cam.zoomT != null) S.cam.zoom += (S.cam.zoomT - S.cam.zoom) * (1 - Math.exp(-(performance.now() < (S.camIntroUntil || 0) ? 2.4 : 10) * dt));
   const cam = stage.camera;
-  const zm = S.cam.zoom || 1;
-  cam.position.set(S.cam.x + Math.sin(S.cam.yaw) * dist * zm, S.cam.y + height * zm, S.cam.z + Math.cos(S.cam.yaw) * dist * zm);
+  const zm = (S.cam.zoom || 1) * (S.cam.cueZoom || 1);
+  let px = S.cam.x + Math.sin(S.cam.yaw) * dist * zm, pz = S.cam.z + Math.cos(S.cam.yaw) * dist * zm;
+  let py = S.cam.y + height * zm;
+  const ground = R.heightAt(px, pz) + 3; // 언덕 속으로 들어가지 않게
+  if (py < ground) py = ground;
+  let sx = 0, sy = 0;
+  if (S.shake && S.shake.t > 0 && !reduceMotion()) { S.shake.t -= dt; const a = S.shake.amp * Math.max(0, S.shake.t / S.shake.dur); sx = (Math.random() - 0.5) * a; sy = (Math.random() - 0.5) * a; }
+  cam.position.set(px + sx, py + sy, pz);
   cam.lookAt(S.cam.x, S.cam.y + 2, S.cam.z);
   stage.followShadow(S.cam.x, S.cam.z);
 }
+// ───────── 카메라 연출 (classroom-game-maker 기준) ─────────
+// 각 움직임은 CAMCFG 값을 0으로 하면 꺼져요. '카메라 움직임 줄이기'를 켜면 가운데 칸 고정만 남아요.
+const CAMCFG = {
+  window: 1.4,      // 가운데 칸 고정: 이 반지름 안의 작은 움직임에는 카메라가 따라가지 않음
+  follow: 6,        // 따라가는 빠르기
+  lookAhead: 3.0,   // 가는 쪽 넓게: 가는 방향으로 이만큼 앞을 더 보여 줌
+  lookAheadT: 0.35, // 앞쪽 보기가 자리 잡는 시간(초)
+  cue: 0.3,         // 중요한 쪽으로 끌리기: 가까운 주민·단서 쪽으로 끌리는 정도(0~1)
+  cueR: 8,          // 끌리기 시작하는 거리
+  cueZoom: 0.9,     // 끌릴 때 살짝 다가가기
+  fovMove: 3,       // 달릴 때 화면을 조금 넓게(도)
+  shot: 2.2         // 비추고 돌아오기 시간(초)
+};
+function reduceMotion() { return localStorage.getItem('makcha_motion') === 'reduce'; }
+function camSnap(x, z) { // 다시 시작할 때 카메라를 캐릭터 위치로 바로
+  S.cam.x = x; S.cam.z = z; S.cam.y = R.heightAt(x, z);
+  S.camF = { x, z }; S.camLA = { x: 0, z: 0 }; S.cam.cueZoom = 1; S.camShot = null;
+  S.cam.yawT = S.cam.yaw;
+  if (!reduceMotion()) { S.cam.zoom = 2.3; S.camIntroUntil = performance.now() + 1800; } // 시작할 때 위에서 내려오기
+}
+function startCamShot(x, z, label) {
+  if (reduceMotion() || S.camShot) return false;
+  S.camShot = { x, z, t0: performance.now(), label };
+  $('shotSkip').classList.remove('hidden');
+  if (label) banner(label, '화면을 누르면 바로 돌아와요');
+  return true;
+}
+function endCamShot() { S.camShot = null; $('shotSkip').classList.add('hidden'); }
+function villageCam(dt, follow, moving) {
+  const red = reduceMotion();
+  if (S.cam.yawT != null) S.cam.yaw += angDiffM(S.cam.yawT, S.cam.yaw) * (1 - Math.exp(-12 * dt));
+  // 비추고 돌아오기: 2초쯤 다른 곳을 보여 주고 돌아와요 (그동안 시간은 멈춤)
+  if (S.camShot) {
+    const t = (performance.now() - S.camShot.t0) / 1000;
+    if (t > CAMCFG.shot + 0.8) endCamShot();
+    else if (t < CAMCFG.shot) { followCam({ x: S.camShot.x, y: R.heightAt(S.camShot.x, S.camShot.z), z: S.camShot.z }, dt, S.cam.dist, S.cam.height, 3.2); return; }
+  }
+  // 1) 가운데 칸 고정
+  const F = S.camF || (S.camF = { x: follow.x, z: follow.z });
+  const dx = follow.x - F.x, dz = follow.z - F.z, d = Math.hypot(dx, dz);
+  const W = CAMCFG.window;
+  if (d > W) { F.x += dx * (1 - W / d); F.z += dz * (1 - W / d); }
+  if (d > 25) { F.x = follow.x; F.z = follow.z; } // 순간이동이면 바로
+  // 2) 가는 쪽 넓게
+  const LA = S.camLA || (S.camLA = { x: 0, z: 0 });
+  const face = S.face || { x: 0, z: 0 };
+  const want = !red && moving ? CAMCFG.lookAhead : 0;
+  const kL = 1 - Math.exp(-dt / Math.max(0.05, CAMCFG.lookAheadT));
+  LA.x += (face.x * want - LA.x) * kL; LA.z += (face.z * want - LA.z) * kL;
+  // 3) 중요한 쪽으로 끌리기
+  let cx = 0, cz = 0, cz0 = 1;
+  if (!red && CAMCFG.cue > 0) {
+    const c = camCue(follow);
+    if (c) { const w = CAMCFG.cue * (1 - c.d / CAMCFG.cueR); cx = (c.x - follow.x) * w; cz = (c.z - follow.z) * w; cz0 = 1 - (1 - CAMCFG.cueZoom) * (1 - c.d / CAMCFG.cueR); }
+  }
+  S.camCue = S.camCue || { x: 0, z: 0 };
+  const kc = 1 - Math.exp(-3 * dt);
+  S.camCue.x += (cx - S.camCue.x) * kc; S.camCue.z += (cz - S.camCue.z) * kc;
+  S.cam.cueZoom = (S.cam.cueZoom || 1) + (cz0 - (S.cam.cueZoom || 1)) * kc;
+  // 4) 달릴 때 화면 조금 넓게
+  const fov = 50 + (!red && moving ? CAMCFG.fovMove : 0);
+  if (Math.abs(stage.camera.fov - fov) > 0.01) { stage.camera.fov += (fov - stage.camera.fov) * (1 - Math.exp(-4 * dt)); stage.camera.updateProjectionMatrix(); }
+  followCam({ x: F.x + LA.x + S.camCue.x, y: follow.y, z: F.z + LA.z + S.camCue.z }, dt, S.cam.dist, S.cam.height, CAMCFG.follow);
+}
+function angDiffM(a, b) { return Math.atan2(Math.sin(a - b), Math.cos(a - b)); }
+function camCue(p) {
+  let best = null;
+  const consider = (x, z) => { const d = Math.hypot(x - p.x, z - p.z); if (d < CAMCFG.cueR && d > 1.2 && (!best || d < best.d)) best = { x, z, d }; };
+  for (const n of S.npcs || []) if (!S.nb?.talked?.[n.def.id]) consider(n.def.x, n.def.z);
+  for (const q of S.zqs || []) if (q.def) consider(q.def.x, q.def.z);
+  for (const sp of S.spots || []) consider(sp.def.x, sp.def.z);
+  for (const sc of S.scrolls || []) consider(sc.law.x, sc.law.z);
+  return best;
+}
 // 줌: 1 = 기본, 작을수록 가까이, 클수록 멀리
 const ZOOM_MIN = 0.4, ZOOM_MAX = 3.4;
-function setZoom(z) {
-  S.cam.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
+function setZoom(z, instant) {
+  S.cam.zoomT = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
+  if (instant || S.cam.zoom == null) S.cam.zoom = S.cam.zoomT;
   const zb = document.getElementById('zoomLevel');
-  if (zb) zb.style.height = `${Math.round((S.cam.zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN) * 100)}%`;
+  if (zb) zb.style.height = `${Math.round((S.cam.zoomT - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN) * 100)}%`;
 }
 const mm = $('minimap').getContext('2d');
 // 지도 그리기 공통: 바닥 그림 + 길·건물·표시
@@ -2540,10 +2630,11 @@ view.addEventListener('pointerdown', e => {
   view.setPointerCapture(e.pointerId);
   if (touches.size === 2) {
     const [a, b] = [...touches.values()];
-    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: S.cam.zoom };
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: S.cam.zoomT ?? S.cam.zoom };
     drag = null;
   } else if (touches.size === 1) drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
 });
+view.addEventListener('pointerdown', () => { if (S.camShot) endCamShot(); });
 view.addEventListener('pointermove', e => {
   if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pinch && touches.size >= 2) {
@@ -2553,39 +2644,40 @@ view.addEventListener('pointermove', e => {
     return;
   }
   if (!drag || drag.id !== e.pointerId) return;
-  S.cam.yaw -= (e.clientX - drag.x) * 0.007;
+  if (S.mode === 'village' && S.cam.yawT != null) S.cam.yawT -= (e.clientX - drag.x) * 0.007; else S.cam.yaw -= (e.clientX - drag.x) * 0.007;
   S.cam.height = Math.max(6, Math.min(40, S.cam.height + (e.clientY - drag.y) * 0.06));
   drag.x = e.clientX; drag.y = e.clientY;
 });
 const ptrEnd = e => { touches.delete(e.pointerId); if (touches.size < 2) pinch = null; if (drag?.id === e.pointerId) drag = null; };
 view.addEventListener('pointerup', ptrEnd);
 view.addEventListener('pointercancel', ptrEnd);
-$('zoomIn').onclick = () => setZoom(S.cam.zoom / 1.35);
-$('zoomOut').onclick = () => setZoom(S.cam.zoom * 1.35);
+$('zoomIn').onclick = () => setZoom((S.cam.zoomT ?? S.cam.zoom) / 1.35);
+$('zoomOut').onclick = () => setZoom((S.cam.zoomT ?? S.cam.zoom) * 1.35);
 $('mapBtn').onclick = () => openBigMap();
 $('minimap').onclick = () => openBigMap();
-view.addEventListener('wheel', e => { setZoom(S.cam.zoom * Math.exp(e.deltaY * 0.0012)); }, { passive: true });
+view.addEventListener('wheel', e => { setZoom((S.cam.zoomT ?? S.cam.zoom) * Math.exp(e.deltaY * 0.0012)); }, { passive: true });
 window.addEventListener('keydown', e => {
   if (e.target.matches('input, textarea, select')) return;
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   S.input.keys.add(e.code);
   if (S.tutOn && ['Space', 'Enter', 'Escape', 'KeyE'].includes(e.code)) { hideTutorial(); return; }
+  if (S.camShot && ['Space', 'Enter', 'Escape', 'KeyE'].includes(e.code)) { endCamShot(); return; }
   if ((e.code === 'Space' || e.code === 'Enter') && !$('vn').classList.contains('hidden')) { vnAdvance(); return; }
   if ((e.code === 'Space' || e.code === 'KeyE' || e.code === 'Enter') && !S.modalOpen) {
     const btn = $('actions').querySelector('.big');
     if (btn) btn.click();
   }
-  if (e.code === 'Equal' || e.code === 'NumpadAdd') setZoom(S.cam.zoom / 1.2);
-  if (e.code === 'Minus' || e.code === 'NumpadSubtract') setZoom(S.cam.zoom * 1.2);
-  if (e.code === 'KeyM' && S.mode === 'village') { if (S.modalOpen && $('bigMap')) closeModal(); else openBigMap(); }
-  if (e.code === 'KeyN' && S.mode === 'village' && !S.modalOpen && $('vn').classList.contains('hidden')) openNotebook();
-  if (e.code === 'KeyG' && S.mode === 'village' && !S.modalOpen) { if (S.guide) stopGuide(); else startGuide(); renderQuest(); }
+  if (e.code === 'Equal' || e.code === 'NumpadAdd') setZoom((S.cam.zoomT ?? S.cam.zoom) / 1.2);
+  if (e.code === 'Minus' || e.code === 'NumpadSubtract') setZoom((S.cam.zoomT ?? S.cam.zoom) * 1.2);
+  if (e.code === 'KeyM' && S.mode === 'village' && S.sim) { if (S.modalOpen && $('bigMap')) closeModal(); else openBigMap(); }
+  if (e.code === 'KeyN' && S.mode === 'village' && S.sim && !S.modalOpen && $('vn').classList.contains('hidden')) openNotebook();
+  if (e.code === 'KeyG' && S.mode === 'village' && S.sim && !S.modalOpen) { if (S.guide) stopGuide(); else startGuide(); renderQuest(); }
   if (e.code === 'Escape' && S.modalOpen) { // 꼭 골라야 하는 창은 그대로, 닫기 버튼이 있는 창만 닫아요
     const btn = [...$('modalCard').querySelectorAll('button')].find(b => /^(닫기|나중에|돌아가기|취소)/.test(b.textContent.trim()));
     if (btn) btn.click();
   }
-  if (e.code === 'KeyQ') S.cam.yaw += 0.25;
-  if (e.code === 'KeyR') S.cam.yaw -= 0.25;
+  if (e.code === 'KeyQ') { if (S.cam.yawT != null && S.mode === 'village') S.cam.yawT += 0.4; else S.cam.yaw += 0.25; }
+  if (e.code === 'KeyR') { if (S.cam.yawT != null && S.mode === 'village') S.cam.yawT -= 0.4; else S.cam.yaw -= 0.25; }
 });
 window.addEventListener('keyup', e => S.input.keys.delete(e.code));
 window.addEventListener('blur', () => S.input.keys.clear());
@@ -2619,6 +2711,7 @@ function hideTutorial() {
 $('tutSkip').onclick = hideTutorial;
 $('tourSkip').onclick = () => { if (S.tour) { S.tour.i = S.tour.list.length; endTour(); } };
 $('cmpBtn').onclick = toggleCompare;
+$('shotSkip').onclick = endCamShot;
 
 function startEnding(picks) {
   S.modalOpen = true;
@@ -2663,6 +2756,7 @@ $('menuBtn').onclick = () => {
     <div class="ctrl-pick"><b>🎮 조작 방식</b>${[['auto', '자동'], ['keys', '키보드·마우스'], ['touch', '터치(조이스틱)']].map(([k, t]) => `<button class="chip ${ctrlMode() === k ? 'on' : ''}" data-ctrl="${k}">${t}</button>`).join('')}</div>
     <div class="ctrl-pick"><b>🖥️ 그래픽 품질</b>${[['auto', '자동'], ['low', '낮음'], ['medium', '보통'], ['high', '높음']].map(([k, t]) => `<button class="chip ${qualitySetting() === k ? 'on' : ''}" data-q="${k}">${t}</button>`).join('')}<small class="mini">느린 컴퓨터·태블릿은 ‘낮음’</small></div>
     ${S.mode === 'village' ? '<button class="choice" id="mTut">🎮 조작 방법 다시 보기</button>' : ''}
+    <button class="choice" id="mMotion">${reduceMotion() ? '🎥 카메라 움직임 원래대로' : '🎥 카메라 움직임 줄이기 (어지러울 때)'}</button>
     <button class="choice" id="mOpen">🎬 오프닝 다시 보기</button>
     <button class="choice" id="mMute">${muted() ? '🔇 효과음 켜기' : '🔊 효과음 끄기'}</button>
     ${inClass ? `<p>방 코드 <b>${esc(S.net.code)}</b> · ${S.view.group + 1}모둠 ${esc(ROLES[S.view.role].name)}</p>` : ''}
@@ -2678,6 +2772,7 @@ $('menuBtn').onclick = () => {
       if (S.mode === 'village') $('joy').classList.toggle('hidden', !useJoystick());
     });
     m.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { localStorage.setItem('makcha_q', b.dataset.q); applyQuality(); m.querySelectorAll('[data-q]').forEach(x => x.classList.toggle('on', x === b)); toast('그래픽 품질을 바꿨어요'); });
+    m.querySelector('#mMotion').onclick = () => { localStorage.setItem('makcha_motion', reduceMotion() ? 'normal' : 'reduce'); closeModal(); toast(reduceMotion() ? '🎥 카메라 움직임을 줄였어요 (앞쪽 보기·끌리기·비추기·흔들림 끔)' : '🎥 카메라 움직임을 원래대로 돌렸어요'); };
     m.querySelector('#mMute').onclick = () => { setMuted(!muted()); closeModal(); toast(muted() ? '🔇 효과음을 껐어요' : '🔊 효과음을 켰어요'); };
     m.querySelector('#mOpen').onclick = () => { closeModal(); playOpening(null); };
     const tu = m.querySelector('#mTut');

@@ -102,6 +102,32 @@ function trim(src, sx, sy, sw, sh) {
 
 // 캐릭터 시트: 2×2 칸 (왼쪽 위 앞모습, 오른쪽 위 오른쪽 보기, 왼쪽 아래 뒷모습, 오른쪽 아래 왼쪽 보기)
 const sheets = new Map();
+// 그림 아래쪽에서 '가운데에 틈이 있는 줄'(두 다리 사이)이 이어지는 높이를 찾아요. 못 찾으면 기본값.
+export function legBand(cv) {
+  try {
+    const w = cv.width, h = cv.height;
+    const d = cv.getContext('2d').getImageData(0, 0, w, h).data;
+    const a = (x, y) => d[(y * w + x) * 4 + 3] > 60;
+    const gapRow = y => {
+      let left = -1, right = -1;
+      for (let x = 0; x < w; x++) if (a(x, y)) { left = x; break; }
+      for (let x = w - 1; x >= 0; x--) if (a(x, y)) { right = x; break; }
+      if (left < 0 || right - left < w * 0.12) return false;
+      const c0 = Math.floor(left + (right - left) * 0.35), c1 = Math.ceil(left + (right - left) * 0.65);
+      let run = 0;
+      for (let x = c0; x <= c1; x++) { if (!a(x, y)) { run++; if (run >= Math.max(2, w * 0.012)) return true; } else run = 0; }
+      return false;
+    };
+    let top = -1, miss = 0, started = false;
+    for (let y = h - 1; y > h * 0.55; y--) {
+      if (gapRow(y)) { started = true; top = y; miss = 0; }
+      else if (started) { if (++miss > Math.max(3, h * 0.015)) break; }
+      else if (y < h * 0.9) break;
+    }
+    if (top < 0) return 0.16;
+    return Math.max(0.08, Math.min(0.34, (h - top) / h));
+  } catch { return 0.16; }
+}
 export async function loadSheet(key) {
   const name = `chars/${key}_sheet.png`;
   if (!has(name)) return null;
@@ -121,6 +147,9 @@ export async function loadSheet(key) {
       out.aspect[dir] = cv.width / cv.height;
     }
     out.url.front = cells.front.toDataURL('image/png');
+    // 걷기용: 다리가 시작되는 높이(그림 아래에서부터 비율)를 자동으로 찾아요
+    out.leg = { front: legBand(cells.front), back: legBand(cells.back) };
+    out.leg.side = out.leg.front;
     sheets.set(key, out);
     return out;
   } catch { return null; }
